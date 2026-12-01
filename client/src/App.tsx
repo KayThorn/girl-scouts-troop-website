@@ -11739,12 +11739,10 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
     queryKey: ["member-messages", props.token],
     queryFn: () => api.adminGetMemberMessages({ token: props.token }),
   });
-  const [peopleFocus, setPeopleFocus] = useState<
-    | { type: "family"; kind: "adult" | "scout"; id: number }
-    | { type: "adult"; id: number }
-    | { type: "scout"; id: number }
-    | null
-  >(null);
+  const [peopleFocus, setPeopleFocus] = useState<{
+    kind: "adult" | "scout";
+    id: number;
+  } | null>(null);
   const [section, setSection] = useState<AdminSectionKey>(
     props.allowedSections?.[0] ?? "tasks",
   );
@@ -11852,48 +11850,46 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
       {section === "fees" ? <AdminFees token={props.token} data={data} /> : null}
 
       {section === "people" ? (
-        peopleFocus?.type === "family" ? (
-          <AdminFamilies
-            token={props.token}
-            data={data}
-            focusAnchor={{ kind: peopleFocus.kind, id: peopleFocus.id }}
-            onBack={() => setPeopleFocus(null)}
-          />
-        ) : peopleFocus?.type === "adult" ? (
-          <AdminAdults
-            token={props.token}
-            data={data}
-            focusAdultId={peopleFocus.id}
-            onBack={() => setPeopleFocus(null)}
-          />
-        ) : peopleFocus?.type === "scout" ? (
-          <AdminScoutSettings
-            token={props.token}
-            data={data}
-            focusScoutId={peopleFocus.id}
-            onBack={() => setPeopleFocus(null)}
-          />
+        peopleFocus?.kind === "adult" ? (
+          <>
+            <AdminPersonFamily
+              data={data}
+              kind="adult"
+              id={peopleFocus.id}
+              onOpenPerson={(kind, id) => setPeopleFocus({ kind, id })}
+              onBack={() => setPeopleFocus(null)}
+            />
+            <AdminAdults token={props.token} data={data} focusAdultId={peopleFocus.id} />
+          </>
+        ) : peopleFocus?.kind === "scout" ? (
+          <>
+            <AdminPersonFamily
+              data={data}
+              kind="scout"
+              id={peopleFocus.id}
+              onOpenPerson={(kind, id) => setPeopleFocus({ kind, id })}
+              onBack={() => setPeopleFocus(null)}
+            />
+            <AdminScoutSettings token={props.token} data={data} focusScoutId={peopleFocus.id} />
+          </>
         ) : (
           <>
-            <AdminFamilies
+            <AdminPeopleDirectory
               token={props.token}
               data={data}
-              onOpenFamily={(kind, id) => setPeopleFocus({ type: "family", kind, id })}
+              onOpenPerson={(kind, id) => setPeopleFocus({ kind, id })}
             />
-            <AdminAdults
-              token={props.token}
-              data={data}
-              onOpenAdult={(id) => setPeopleFocus({ type: "adult", id })}
-            />
-            <AdminCredentials token={props.token} />
-            <AdminScoutSettings
-              token={props.token}
-              data={data}
-              onOpenScout={(id) => setPeopleFocus({ type: "scout", id })}
-            />
-            <AdminLoginRequests token={props.token} />
-            <AdminBirthdays token={props.token} data={data} />
-            <AdminVisibility token={props.token} data={data} />
+            <details className="rounded-lg border border-[var(--border)] px-4 py-3">
+              <summary className="cursor-pointer font-medium">
+                More people tools — second logins, credentials, birthdays, visibility
+              </summary>
+              <div className="mt-3 space-y-4">
+                <AdminLoginRequests token={props.token} />
+                <AdminCredentials token={props.token} />
+                <AdminBirthdays token={props.token} data={data} />
+                <AdminVisibility token={props.token} data={data} />
+              </div>
+            </details>
           </>
         )
       ) : null}
@@ -12940,272 +12936,411 @@ function AdminScoutSettings(props: {
   );
 }
 
-function AdminFamilies(props: {
-  token: string;
-  data: AdminData;
-  focusAnchor?: { kind: "adult" | "scout"; id: number };
-  onBack?: () => void;
-  onOpenFamily?: (kind: "adult" | "scout", id: number) => void;
-}) {
-  const [anchor, setAnchor] = useState<{ kind: "adult" | "scout"; id: number } | null>(
-    () => props.focusAnchor ?? null,
-  );
-  const adults = props.data.adults;
-  const scouts = props.data.scouts;
-  const links = props.data.links;
-  const adultById = new Map(adults.map((a) => [a.id, a]));
-  const scoutById = new Map(scouts.map((sc) => [sc.id, sc]));
-  const scoutIdsFor = (adultId: number) =>
-    links.filter((l) => l.adultId === adultId).map((l) => l.scoutId);
-  const adultIdsFor = (scoutId: number) =>
-    links.filter((l) => l.scoutId === scoutId).map((l) => l.adultId);
-
-  // The family around the person picked: the adults and scouts linked to
-  // them, plus everyone those people link to — the other adults on the
-  // same scouts, and sibling scouts who share an adult.
-  const aIds = new Set<number>();
-  const sIds = new Set<number>();
-  if (anchor) {
-    if (anchor.kind === "adult") {
-      aIds.add(anchor.id);
-      for (const sid of scoutIdsFor(anchor.id)) sIds.add(sid);
-    } else {
-      sIds.add(anchor.id);
-      for (const aid of adultIdsFor(anchor.id)) aIds.add(aid);
-    }
-    for (const sid of [...sIds]) for (const aid of adultIdsFor(sid)) aIds.add(aid);
-    for (const aid of [...aIds]) for (const sid of scoutIdsFor(aid)) sIds.add(sid);
+function familyCluster(
+  data: AdminData,
+  kind: "adult" | "scout",
+  id: number,
+): { adults: AdminData["adults"]; scouts: AdminData["scouts"] } {
+  const scoutIds = new Set<number>();
+  const adultIds = new Set<number>();
+  if (kind === "adult") {
+    adultIds.add(id);
+    for (const l of data.links) if (l.adultId === id) scoutIds.add(l.scoutId);
+  } else {
+    scoutIds.add(id);
+    for (const l of data.links) if (l.scoutId === id) adultIds.add(l.adultId);
   }
-  const byName = (x: string, y: string) => x.localeCompare(y);
-  const familyAdults = [...aIds]
-    .map((id) => adultById.get(id))
-    .filter((a): a is AdminData["adults"][number] => !!a)
-    .sort((x, y) => byName(x.name, y.name));
-  const familyScouts = [...sIds]
-    .map((id) => scoutById.get(id))
-    .filter((sc): sc is AdminData["scouts"][number] => !!sc)
-    .sort((x, y) => byName(x.name, y.name));
-  const anchorAdult = anchor?.kind === "adult" ? adultById.get(anchor.id) : undefined;
-  const anchorScout = anchor?.kind === "scout" ? scoutById.get(anchor.id) : undefined;
-  const anchorName = anchorAdult?.name ?? anchorScout?.name ?? "";
-  const rowBtn =
-    "flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-left hover:bg-[var(--surface-alt)]";
+  for (const l of data.links) {
+    if (scoutIds.has(l.scoutId)) adultIds.add(l.adultId);
+    if (adultIds.has(l.adultId)) scoutIds.add(l.scoutId);
+  }
+  if (kind === "adult") adultIds.delete(id);
+  else scoutIds.delete(id);
+  return {
+    adults: data.adults.filter((a) => adultIds.has(a.id)),
+    scouts: data.scouts.filter((sc) => scoutIds.has(sc.id)),
+  };
+}
 
+function AdminPersonFamily(props: {
+  data: AdminData;
+  kind: "adult" | "scout";
+  id: number;
+  onOpenPerson: (kind: "adult" | "scout", id: number) => void;
+  onBack: () => void;
+}) {
+  const me =
+    props.kind === "adult"
+      ? props.data.adults.find((a) => a.id === props.id)
+      : props.data.scouts.find((sc) => sc.id === props.id);
+  const fam = familyCluster(props.data, props.kind, props.id);
+  const chipCls =
+    "rounded-full border border-[var(--border)] px-3 py-1.5 text-sm hover:bg-[var(--surface)]";
   return (
-    <Section title="Adults, scouts & families">
-      {anchor ? (
-        <>
-          <button
-            type="button"
-            onClick={() => (props.onBack ? props.onBack() : setAnchor(null))}
-            className="text-sm text-[var(--accent)] underline"
-          >
-            {props.onBack ? "← Back" : "← Back to the lists"}
-          </button>
-          <h3 className="mt-2 text-base font-medium">Family of {anchorName}</h3>
-          {familyAdults.length + familyScouts.length <= 1 ? (
-            <p className="mt-1 text-sm text-[var(--dim)]">
-              No family links for {anchorName} yet — connect them in Scout settings
-              below and their family will show here.
-            </p>
-          ) : null}
-          {familyAdults.length > 0 ? (
-            <>
-              <p className="mt-3 text-sm font-medium">Adults</p>
-              <ul className="mt-1 flex flex-col gap-2">
-                {familyAdults.map((a) => (
-                  <li
-                    key={a.id}
-                    className="rounded-lg border border-[var(--border)] px-3 py-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setAnchor({ kind: "adult", id: a.id })}
-                      className="font-medium text-[var(--accent)] underline"
-                    >
-                      {a.name}
-                    </button>
-                    {anchor.kind === "adult" && anchor.id === a.id ? (
-                      <span className="ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-medium">
-                        viewing
-                      </span>
-                    ) : null}
-                    <p className="mt-0.5 text-sm text-[var(--dim)]">
-                      {[a.role, a.isAdmin ? "Site admin" : ""].filter(Boolean).join(" · ") ||
-                        "Troop adult"}
-                    </p>
-                    {a.email || a.phone ? (
-                      <p className="text-sm text-[var(--dim)]">
-                        {[a.email, a.phone].filter(Boolean).join(" · ")}
-                      </p>
-                    ) : null}
-                    {a.address ? (
-                      <p className="text-sm text-[var(--dim)]">{a.address}</p>
-                    ) : null}
-                    {a.birthday ? (
-                      <p className="text-sm text-[var(--dim)]">
-                        Birthday {formatDate(a.birthday)}
-                        {a.showBirthday
-                          ? " · shown on the troop calendar"
-                          : " · kept off the troop calendar"}
-                      </p>
-                    ) : null}
-                    {a.shirtSize || a.bottomsSize || a.shoeSize ? (
-                      <p className="text-sm text-[var(--dim)]">
-                        {[
-                          a.shirtSize ? `Shirt ${a.shirtSize}` : "",
-                          a.bottomsSize ? `Bottoms ${a.bottomsSize}` : "",
-                          a.shoeSize ? `Shoes ${a.shoeSize}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                    ) : null}
-                    {a.backgroundCheck || a.drivingRecord ? (
-                      <p className="text-sm text-[var(--dim)]">
-                        {[
-                          a.backgroundCheck ? `Background check: ${a.backgroundCheck}` : "",
-                          a.drivingRecord ? `Driving record: ${a.drivingRecord}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                    ) : null}
-                    <p className="text-sm text-[var(--dim)]">
-                      Photos: {a.photoOptIn ? "opted in" : "not opted in"}
-                    </p>
-                    <ProfileDetailsList
-                      values={{
-                        allergies: a.allergies,
-                        dietaryRestrictions: a.dietaryRestrictions,
-                        accommodations: a.accommodations,
-                        workSchedule: a.workSchedule,
-                        extracurricularSchedule: a.extracurricularSchedule,
-                      }}
-                      naFields={a.naFields}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-          {familyScouts.length > 0 ? (
-            <>
-              <p className="mt-3 text-sm font-medium">Scouts</p>
-              <ul className="mt-1 flex flex-col gap-2">
-                {familyScouts.map((sc) => (
-                  <li
-                    key={sc.id}
-                    className="rounded-lg border border-[var(--border)] px-3 py-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setAnchor({ kind: "scout", id: sc.id })}
-                      className="font-medium text-[var(--accent)] underline"
-                    >
-                      {sc.name}
-                    </button>
-                    {anchor.kind === "scout" && anchor.id === sc.id ? (
-                      <span className="ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-medium">
-                        viewing
-                      </span>
-                    ) : null}
-                    <p className="mt-0.5 text-sm text-[var(--dim)]">
-                      {[
-                        sc.level,
-                        sc.shirtSize ? `Shirt ${sc.shirtSize}` : "",
-                        sc.bottomsSize ? `Bottoms ${sc.bottomsSize}` : "",
-                        sc.shoeSize ? `Shoes ${sc.shoeSize}` : "",
-                        sc.birthday ? `Birthday ${formatDate(sc.birthday)}` : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                    <ProfileDetailsList
-                      values={{
-                        allergies: sc.allergies,
-                        dietaryRestrictions: sc.dietaryRestrictions,
-                        accommodations: sc.accommodations,
-                        extracurricularSchedule: sc.extracurricularSchedule,
-                      }}
-                      naFields={sc.naFields}
-                    />
-                    <div className="mt-2 border-t border-[var(--border)] pt-2">
-                      <ScoutContactsEditor
-                        token={props.token}
-                        pin=""
-                        scoutId={sc.id}
-                        scoutName={sc.name}
-                        adminView
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-        </>
+    <Section title={`Family of ${me?.name ?? "member"}`}>
+      <p className="text-sm text-[var(--dim)]">
+        Tap a family member to jump to their page. Everything under this card is this
+        person's own settings.
+      </p>
+      <button
+        type="button"
+        onClick={props.onBack}
+        className="text-sm text-[var(--accent)] underline"
+      >
+        ← Back to everyone
+      </button>
+      {fam.adults.length + fam.scouts.length === 0 ? (
+        <p className="mt-2 text-sm text-[var(--dim)]">
+          No family links yet — family links are set in a scout's settings (Family links), and
+          the family shows up here once they're linked.
+        </p>
       ) : (
-        <>
-          <p className="py-1 text-sm text-[var(--dim)]">
-            Adults and scouts in their own lists. Pick anyone to see their whole family —
-            every adult and scout linked to them.
-          </p>
-          <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <p className="text-sm font-medium">Adults ({adults.length})</p>
-              <ul className="mt-1 flex flex-col gap-1.5">
-                {adults.map((a) => (
-                  <li key={a.id}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        props.onOpenFamily
-                          ? props.onOpenFamily("adult", a.id)
-                          : setAnchor({ kind: "adult", id: a.id })
-                      }
-                      className={rowBtn}
-                    >
-                      <span>
-                        {a.name}
-                        {a.role ? (
-                          <span className="text-[var(--dim)]"> · {a.role}</span>
-                        ) : null}
-                      </span>
-                      <span className="text-xs text-[var(--dim)]">Family →</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <p className="text-sm font-medium">Scouts ({scouts.length})</p>
-              <ul className="mt-1 flex flex-col gap-1.5">
-                {scouts.map((sc) => (
-                  <li key={sc.id}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        props.onOpenFamily
-                          ? props.onOpenFamily("scout", sc.id)
-                          : setAnchor({ kind: "scout", id: sc.id })
-                      }
-                      className={rowBtn}
-                    >
-                      <span>
-                        {sc.name}
-                        <span className="text-[var(--dim)]"> · {sc.level}</span>
-                      </span>
-                      <span className="text-xs text-[var(--dim)]">Family →</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {fam.adults.map((a) => (
+            <button
+              key={`a${a.id}`}
+              type="button"
+              className={chipCls}
+              onClick={() => props.onOpenPerson("adult", a.id)}
+            >
+              {a.name}
+              {a.role ? ` · ${a.role}` : ""}
+              {a.isAdmin ? " · Site admin" : ""}
+            </button>
+          ))}
+          {fam.scouts.map((sc) => (
+            <button
+              key={`s${sc.id}`}
+              type="button"
+              className={chipCls}
+              onClick={() => props.onOpenPerson("scout", sc.id)}
+            >
+              {sc.name} · {sc.level}
+            </button>
+          ))}
+        </div>
       )}
     </Section>
+  );
+}
+
+function AdminPeopleDirectory(props: {
+  token: string;
+  data: AdminData;
+  onOpenPerson: (kind: "adult" | "scout", id: number) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <Section title="People">
+        <p className="text-sm text-[var(--dim)]">
+          Tap a name to open their page — their family and all of their settings live there.
+          Nothing to edit on this list.
+        </p>
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
+          Adults
+        </h3>
+        <ul className="mt-1 divide-y divide-[var(--border)]">
+          {props.data.adults.map((a) => (
+            <li key={a.id}>
+              <button
+                type="button"
+                onClick={() => props.onOpenPerson("adult", a.id)}
+                className="flex w-full items-baseline justify-between gap-2 py-2 text-left"
+              >
+                <span className="font-medium">{a.name}</span>
+                <span className="text-sm text-[var(--dim)]">
+                  {[a.role, a.isAdmin ? "Site admin" : ""].filter(Boolean).join(" · ")}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <h3 className="mt-4 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
+          Scouts
+        </h3>
+        <ul className="mt-1 divide-y divide-[var(--border)]">
+          {props.data.scouts.map((sc) => (
+            <li key={sc.id}>
+              <button
+                type="button"
+                onClick={() => props.onOpenPerson("scout", sc.id)}
+                className="flex w-full items-baseline justify-between gap-2 py-2 text-left"
+              >
+                <span className="font-medium">{sc.name}</span>
+                <span className="text-sm text-[var(--dim)]">{sc.level}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Section>
+      <details className="rounded-lg border border-[var(--border)] px-4 py-3">
+        <summary className="cursor-pointer font-medium">Add a new member or scout</summary>
+        <div className="mt-3 space-y-6">
+          <AdminAddAdultForm token={props.token} />
+          <AdminAddScoutForm token={props.token} />
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function AdminAddAdultForm(props: { token: string }) {
+  const queryClient = useQueryClient();
+  const positions = useQuery({
+    queryKey: ["role-positions", props.token],
+    queryFn: () => api.getRolePositions({ token: props.token }),
+  });
+  const [newName, setNewName] = useState("");
+  const [newTempPin, setNewTempPin] = useState("1234");
+  const [newPositions, setNewPositions] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const upsert = useMutation({
+    mutationFn: async (args: {
+      adultId: number | null;
+      name: string;
+      role: string;
+      isAdmin: boolean;
+      tempPin?: string;
+    }) => await api.adminUpsertAdult({ token: props.token, ...args }),
+    onSuccess: () => {
+      setNewName("");
+      setNewTempPin("1234");
+      setNewPositions([]);
+      setError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not save that adult."),
+  });
+  const inputCls =
+    "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!newName.trim()) {
+          setError("Give the new adult a name first.");
+          return;
+        }
+        upsert.mutate({
+          adultId: null,
+          name: newName.trim(),
+          role: newPositions.join(", "),
+          isAdmin: false,
+          tempPin: newTempPin.trim() || "1234",
+        });
+      }}
+    >
+      <h3 className="text-base font-medium">Add a new member</h3>
+      <p className="text-xs text-[var(--dim)]">
+        New members get the same base access as every other adult — a regular login, not admin
+        — and start with the temporary PIN below (1234 unless you change it), setting their own
+        PIN at first login. Leave every position unticked and they join with base access only;
+        tick positions only if they're already taking on those roles.
+      </p>
+      <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor="dir-new-adult-name" className="block text-sm font-medium">
+            Name
+          </label>
+          <input
+            id="dir-new-adult-name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            {...FIELDS.adminUpsertAdult.name}
+            className={`${inputCls} mt-1`}
+          />
+        </div>
+        <div>
+          <label htmlFor="dir-new-adult-temp-pin" className="block text-sm font-medium">
+            Temporary PIN
+          </label>
+          <input
+            id="dir-new-adult-temp-pin"
+            value={newTempPin}
+            onChange={(e) => setNewTempPin(e.target.value)}
+            {...FIELDS.adminUpsertAdult.tempPin}
+            className={`${inputCls} mt-1`}
+          />
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            They log in with this once, then set their own PIN.
+          </p>
+        </div>
+        <div>
+          <span className="block text-sm font-medium">Positions (optional)</span>
+          <div className="mt-1 flex flex-col gap-1.5">
+            {(positions.data?.positions ?? []).map((pos) => (
+              <label key={pos.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={newPositions.includes(pos.name)}
+                  onChange={(e) =>
+                    setNewPositions((prev) =>
+                      e.target.checked
+                        ? [...prev, pos.name]
+                        : prev.filter((n) => n !== pos.name),
+                    )
+                  }
+                  className="h-4 w-4 accent-[#4a6b57]"
+                />
+                {pos.name}
+                <span className="text-xs text-[var(--dim)]">
+                  ({pos.assignees.length}/{pos.capacity} filled)
+                  {pos.spotsLeft <= 0 ? " — full" : ""}
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
+      {error ? (
+        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+      <button
+        type="submit"
+        disabled={upsert.isPending}
+        className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white disabled:opacity-60"
+      >
+        Add member
+      </button>
+    </form>
+  );
+}
+
+function AdminAddScoutForm(props: { token: string }) {
+  const queryClient = useQueryClient();
+  const [newName, setNewName] = useState("");
+  const [newLevel, setNewLevel] = useState("Daisy");
+  const [newShirt, setNewShirt] = useState("");
+  const [newBottoms, setNewBottoms] = useState("");
+  const [newShoe, setNewShoe] = useState("");
+  const [error, setError] = useState("");
+  const upsert = useMutation({
+    mutationFn: async (args: {
+      scoutId: number | null;
+      name: string;
+      level: (typeof LEVELS)[number];
+      shirtSize: string;
+      bottomsSize: string;
+      shoeSize: string;
+    }) => await api.adminUpsertScout({ token: props.token, ...args }),
+    onSuccess: () => {
+      setNewName("");
+      setNewShirt("");
+      setNewBottoms("");
+      setNewShoe("");
+      setError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not save that scout."),
+  });
+  const inputCls =
+    "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!newName.trim()) {
+          setError("Give the new scout a name first.");
+          return;
+        }
+        upsert.mutate({
+          scoutId: null,
+          name: newName.trim(),
+          level: newLevel as (typeof LEVELS)[number],
+          shirtSize: newShirt,
+          bottomsSize: newBottoms.trim(),
+          shoeSize: newShoe.trim(),
+        });
+      }}
+    >
+      <h3 className="text-base font-medium">Add a scout</h3>
+      <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div>
+          <label htmlFor="dir-new-scout-name" className="block text-sm font-medium">
+            Name
+          </label>
+          <input
+            id="dir-new-scout-name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            {...FIELDS.adminUpsertScout.name}
+            className={`${inputCls} mt-1`}
+          />
+        </div>
+        <div>
+          <label htmlFor="dir-new-scout-level" className="block text-sm font-medium">
+            Level
+          </label>
+          <select
+            id="dir-new-scout-level"
+            value={newLevel}
+            onChange={(e) => setNewLevel(e.target.value)}
+            className={`${inputCls} mt-1`}
+          >
+            {LEVELS.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="dir-new-scout-shirt" className="block text-sm font-medium">
+            Shirt size
+          </label>
+          <select
+            id="dir-new-scout-shirt"
+            value={newShirt}
+            onChange={(e) => setNewShirt(e.target.value)}
+            className={`${inputCls} mt-1`}
+          >
+            {SHIRT_SIZES.map((sz) => (
+              <option key={sz} value={sz}>
+                {sz === "" ? "—" : sz}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="dir-new-scout-bottoms" className="block text-sm font-medium">
+            Bottoms size (optional)
+          </label>
+          <input
+            id="dir-new-scout-bottoms"
+            value={newBottoms}
+            onChange={(e) => setNewBottoms(e.target.value)}
+            {...FIELDS.adminUpsertScout.bottomsSize}
+            className={`${inputCls} mt-1`}
+          />
+        </div>
+        <div>
+          <label htmlFor="dir-new-scout-shoe" className="block text-sm font-medium">
+            Shoe size (optional)
+          </label>
+          <input
+            id="dir-new-scout-shoe"
+            value={newShoe}
+            onChange={(e) => setNewShoe(e.target.value)}
+            {...FIELDS.adminUpsertScout.shoeSize}
+            className={`${inputCls} mt-1`}
+          />
+        </div>
+      </div>
+      {error ? (
+        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+      <button
+        type="submit"
+        disabled={upsert.isPending}
+        className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white disabled:opacity-60"
+      >
+        Add scout
+      </button>
+    </form>
   );
 }
 
