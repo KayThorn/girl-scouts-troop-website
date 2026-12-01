@@ -13039,6 +13039,51 @@ function AdminFamilies(props: {
                         {[a.email, a.phone].filter(Boolean).join(" · ")}
                       </p>
                     ) : null}
+                    {a.address ? (
+                      <p className="text-sm text-[var(--dim)]">{a.address}</p>
+                    ) : null}
+                    {a.birthday ? (
+                      <p className="text-sm text-[var(--dim)]">
+                        Birthday {formatDate(a.birthday)}
+                        {a.showBirthday
+                          ? " · shown on the troop calendar"
+                          : " · kept off the troop calendar"}
+                      </p>
+                    ) : null}
+                    {a.shirtSize || a.bottomsSize || a.shoeSize ? (
+                      <p className="text-sm text-[var(--dim)]">
+                        {[
+                          a.shirtSize ? `Shirt ${a.shirtSize}` : "",
+                          a.bottomsSize ? `Bottoms ${a.bottomsSize}` : "",
+                          a.shoeSize ? `Shoes ${a.shoeSize}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    ) : null}
+                    {a.backgroundCheck || a.drivingRecord ? (
+                      <p className="text-sm text-[var(--dim)]">
+                        {[
+                          a.backgroundCheck ? `Background check: ${a.backgroundCheck}` : "",
+                          a.drivingRecord ? `Driving record: ${a.drivingRecord}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    ) : null}
+                    <p className="text-sm text-[var(--dim)]">
+                      Photos: {a.photoOptIn ? "opted in" : "not opted in"}
+                    </p>
+                    <ProfileDetailsList
+                      values={{
+                        allergies: a.allergies,
+                        dietaryRestrictions: a.dietaryRestrictions,
+                        accommodations: a.accommodations,
+                        workSchedule: a.workSchedule,
+                        extracurricularSchedule: a.extracurricularSchedule,
+                      }}
+                      naFields={a.naFields}
+                    />
                   </li>
                 ))}
               </ul>
@@ -13069,11 +13114,31 @@ function AdminFamilies(props: {
                       {[
                         sc.level,
                         sc.shirtSize ? `Shirt ${sc.shirtSize}` : "",
+                        sc.bottomsSize ? `Bottoms ${sc.bottomsSize}` : "",
+                        sc.shoeSize ? `Shoes ${sc.shoeSize}` : "",
                         sc.birthday ? `Birthday ${formatDate(sc.birthday)}` : "",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
                     </p>
+                    <ProfileDetailsList
+                      values={{
+                        allergies: sc.allergies,
+                        dietaryRestrictions: sc.dietaryRestrictions,
+                        accommodations: sc.accommodations,
+                        extracurricularSchedule: sc.extracurricularSchedule,
+                      }}
+                      naFields={sc.naFields}
+                    />
+                    <div className="mt-2 border-t border-[var(--border)] pt-2">
+                      <ScoutContactsEditor
+                        token={props.token}
+                        pin=""
+                        scoutId={sc.id}
+                        scoutName={sc.name}
+                        adminView
+                      />
+                    </div>
                   </li>
                 ))}
               </ul>
