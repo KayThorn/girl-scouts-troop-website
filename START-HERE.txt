@@ -1,0 +1,36 @@
+START HERE — the troop site transfer files
+
+For: GitHub repo girl-scouts-troop-website → Cloudflare Worker girl-scouts-troop-website
+New address once it is live: https://girl-scouts-troop-website.workers.dev
+
+This folder (files/) holds every file the move needs, already nested
+where it needs to go: a file's place under files/ is its place in the
+repo. Put the whole files folder in Drive to keep the transfer copy
+together. When a file moves to GitHub, it goes to the same place it
+sits in here.
+
+What is in here:
+- START-HERE.txt — this file.
+- README.md, .gitignore, MIGRATION.md, BACKEND-PORT.md, package.json,
+  wrangler.toml, tsconfig.worker.json — the repo's top level.
+  wrangler.toml is the backend version, and its D1 database_id is
+  already filled in — the database is already created — and its
+  R2 bucket_name matches the bucket already created,
+  girl-scouts-troop-website.
+- worker/worker.ts — the Worker entry point.
+- worker/space-sdk/ — the nine shim files. package.json in that
+  folder is already named package.json — no renaming needed.
+- client/, server/, drizzle/ — empty folders on purpose: that is
+  where the site code itself nests when it is added (the code does
+  not come from this site's downloads; see MIGRATION.md).
+- private-keep-out-of-the-repo/ — the two data files. They hold
+  member records (never any login credentials) and must NEVER be
+  uploaded to GitHub:
+  - d1-import.sql — loads into the D1 database with the wrangler
+    command in MIGRATION.md, after the migrations create the tables.
+  - troop-data-export.json — the same records as one JSON document;
+    the portable backup copy.
+
+Never put in the repo, here or anywhere: app.db or any .db file (the
+troop database on this site's hosting), .env files, or node_modules/.
+MIGRATION.md has the full step-by-step runbook.

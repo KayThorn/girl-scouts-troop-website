@@ -1,0 +1,31 @@
+# Cloudflare Workers configuration — BACKEND version.
+# This replaces the front-end-only wrangler.toml when the backend
+# port goes in: it adds the Worker entry point (worker/worker.ts)
+# and the D1 database binding the ported logins run against.
+# The repo holds code only — no member data and no secrets here.
+name = "girl-scouts-troop-website"
+main = "worker/worker.ts"
+compatibility_date = "2026-11-30"
+
+[build]
+command = "bun run build"
+
+# The built front end, served as static assets for page loads.
+[assets]
+directory = "client/dist"
+
+# The troop database on Cloudflare. It is already created, and
+# the database_id below is that database's real id — nothing to
+# fill in here.
+[[d1_databases]]
+binding = "DB"
+database_name = "girl-scouts-troop-website"
+database_id = "7f3cb348-61e2-4645-b3b1-a5b1630b0c0d"
+migrations_dir = "drizzle"
+
+# Uploaded files (pickup photos) on Cloudflare. The bucket is
+# already created (2026-11-30) with the same name as the Worker
+# and the D1 database — nothing to create here.
+[[r2_buckets]]
+binding = "PHOTOS"
+bucket_name = "girl-scouts-troop-website"
