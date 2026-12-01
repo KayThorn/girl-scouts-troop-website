@@ -241,6 +241,11 @@ export const calendarItems = sqliteTable("calendar_items", {
   eventDate: text("event_date").notNull().default(""),
   // Optional time note as free text, e.g. "5:00 PM" or "All day".
   eventTime: text("event_time").notNull().default(""),
+  // Where the event happens, e.g. "Florence Public Library" — free text.
+  location: text("location").notNull().default(""),
+  // Optional event category (Meeting, Field Trip, ...), admin-managed in
+  // event_categories with a display color. Null = no category.
+  categoryId: integer("category_id").references(() => eventCategories.id),
   // 1 = approved onto the shared troop calendar (everyone sees it). An item
   // only becomes shared when its creator checks "Add to everyone's
   // calendar". 0 = personal item, visible only to the adult who created it.
@@ -250,6 +255,17 @@ export const calendarItems = sqliteTable("calendar_items", {
   // (see event_optins). Set by the item's creator or the admin.
   mandatory: integer("mandatory").notNull().default(0),
   createdByAdultId: integer("created_by_adult_id").references(() => adults.id),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const eventCategories = sqliteTable("event_categories", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().default(""),
+  // Hex color, e.g. "#5b7a68", shown as the category's dot/chip color.
+  color: text("color").notNull().default("#7a8b99"),
+  sortOrder: integer("sort_order").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

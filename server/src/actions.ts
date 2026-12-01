@@ -1111,6 +1111,10 @@ const calendarItemOut = z.object({
   notes: z.string(),
   eventDate: z.string(),
   eventTime: z.string(),
+  location: z.string(),
+  categoryId: z.number().nullable(),
+  categoryName: z.string(),
+  categoryColor: z.string(),
   shared: z.boolean(),
   mandatory: z.boolean(),
   createdByName: z.string(),
@@ -1139,6 +1143,7 @@ function toCalendarItemOut(
     updatedByName: string;
     updatedAt: string;
   } | null = null,
+  category: { name: string; color: string } | null = null,
 ) {
   return {
     id: item.id,
@@ -1146,6 +1151,10 @@ function toCalendarItemOut(
     notes: item.notes,
     eventDate: item.eventDate,
     eventTime: item.eventTime,
+    location: item.location,
+    categoryId: item.categoryId ?? null,
+    categoryName: category?.name ?? "",
+    categoryColor: category?.color ?? "",
     shared: item.shared === 1,
     mandatory: item.mandatory === 1,
     createdByName: adultName(item.createdByAdultId),
@@ -2166,6 +2175,9 @@ export const Actions = {
       sharedItems: z.array(calendarItemOut),
       myPersonalItems: z.array(calendarItemOut),
       holidays: z.array(z.object({ key: z.string(), name: z.string(), date: z.string() })),
+      categories: z.array(
+        z.object({ id: z.number(), name: z.string(), color: z.string() }),
+      ),
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
@@ -2203,6 +2215,11 @@ export const Actions = {
           },
         ]),
       );
+      const catRows = await db
+        .select()
+        .from(schema.eventCategories)
+        .orderBy(asc(schema.eventCategories.sortOrder), asc(schema.eventCategories.id));
+      const catById = new Map(catRows.map((c) => [c.id, c]));
       const out = (i: typeof schema.calendarItems.$inferSelect) =>
         toCalendarItemOut(
           i,
@@ -2210,6 +2227,7 @@ export const Actions = {
           adultName,
           optinsByItem.get(i.id) ?? [],
           noteByItem.get(i.id) ?? null,
+          i.categoryId != null ? (catById.get(i.categoryId) ?? null) : null,
         );
       // Inactive members: the shared calendar is troop-wide, so it's
       // hidden entirely; their own personal items stay, as long as they
@@ -2228,6 +2246,7 @@ export const Actions = {
           )
           .map(out),
         holidays: holidaysForYears([thisYear - 1, thisYear, thisYear + 1]),
+        categories: catRows.map((c) => ({ id: c.id, name: c.name, color: c.color })),
       };
     },
   }),
@@ -2240,6 +2259,8 @@ export const Actions = {
       notes: z.string().max(1000).default(""),
       eventDate: z.string().min(10).max(10),
       eventTime: z.string().max(60).default(""),
+      location: z.string().max(200).default(""),
+      categoryId: z.number().int().positive().nullable().default(null),
       shared: z.boolean().default(false),
       mandatory: z.boolean().default(false),
     }),
@@ -2250,6 +2271,14 @@ export const Actions = {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(args.eventDate)) {
         throw new Error("Pick a date for this calendar item.");
       }
+      if (args.categoryId != null) {
+        const cats = await db
+          .select()
+          .from(schema.eventCategories)
+          .where(eq(schema.eventCategories.id, args.categoryId))
+          .limit(1);
+        if (!cats[0]) throw new Error("That category no longer exists.");
+      }
       const result = await db
         .insert(schema.calendarItems)
         .values({
@@ -2257,6 +2286,8 @@ export const Actions = {
           notes: args.notes,
           eventDate: args.eventDate,
           eventTime: args.eventTime,
+          location: args.location,
+          categoryId: args.categoryId,
           shared: args.shared ? 1 : 0,
           mandatory: args.mandatory ? 1 : 0,
           createdByAdultId: adult.id,
@@ -2282,6 +2313,8 @@ export const Actions = {
             notes: args.notes,
             eventDate: args.eventDate,
             eventTime: args.eventTime,
+            location: args.location,
+            categoryId: args.categoryId,
             shared: 1,
             mandatory: args.mandatory ? 1 : 0,
             createdByAdultId: adult.id,
@@ -2292,6 +2325,112 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       return { id: inserted.id };
+    },
+  }),
+
+  updateCalendarItem: defineAction({
+    description: "Edits a calendar item's title, date, time, location, category and notes. The item's creator or an admin can edit.",
+    request: z.object({
+      ...tokenArg,
+      itemId: z.number().int().positive(),
+      title: z.string().trim().min(1).max(200),
+      notes: z.string().max(1000).default(""),
+      eventDate: z.string().min(10).max(10),
+      eventTime: z.string().max(60).default(""),
+      location: z.string().max(200).default(""),
+      categoryId: z.number().int().positive().nullable().default(null),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    handler: async (ctx, args): Promise<{ ok: true }> => {
+      const { db, adult } = await requireAdult(ctx, args.token);
+      assertCanAct(adult);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(args.eventDate)) {
+        throw new Error("Pick a date for this calendar item.");
+      }
+      const rows = await db
+        .select()
+        .from(schema.calendarItems)
+        .where(eq(schema.calendarItems.id, args.itemId))
+        .limit(1);
+      const item = rows[0];
+      if (!item) throw new Error("That calendar item no longer exists.");
+      if (adult.isAdmin !== 1 && item.createdByAdultId !== adult.id) {
+        throw new Error("You can only edit your own calendar items.");
+      }
+      if (args.categoryId != null) {
+        const cats = await db
+          .select()
+          .from(schema.eventCategories)
+          .where(eq(schema.eventCategories.id, args.categoryId))
+          .limit(1);
+        if (!cats[0]) throw new Error("That category no longer exists.");
+      }
+      await db
+        .update(schema.calendarItems)
+        .set({
+          title: args.title,
+          notes: args.notes,
+          eventDate: args.eventDate,
+          eventTime: args.eventTime,
+          location: args.location,
+          categoryId: args.categoryId,
+        })
+        .where(eq(schema.calendarItems.id, args.itemId));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  upsertEventCategory: defineAction({
+    description: "Creates or renames/recolors an event category (Troop-section admins). Categories label calendar events and carry the color shown for them.",
+    request: z.object({
+      ...tokenArg,
+      categoryId: z.number().int().positive().nullable().default(null),
+      name: z.string().trim().min(1).max(60),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const { db, adult } = await requireAdult(ctx, args.token);
+      assertCanAct(adult);
+      await requireAdminSection(db, adult, "troop");
+      if (args.categoryId != null) {
+        await db
+          .update(schema.eventCategories)
+          .set({ name: args.name, color: args.color })
+          .where(eq(schema.eventCategories.id, args.categoryId));
+        ctx.invalidateQueries();
+        return { id: args.categoryId };
+      }
+      const existing = await db.select().from(schema.eventCategories);
+      const result = await db
+        .insert(schema.eventCategories)
+        .values({ name: args.name, color: args.color, sortOrder: existing.length + 1 })
+        .returning({ id: schema.eventCategories.id });
+      const inserted = result[0];
+      if (!inserted) throw new Error("Could not save that category.");
+      ctx.invalidateQueries();
+      return { id: inserted.id };
+    },
+  }),
+
+  deleteEventCategory: defineAction({
+    description: "Deletes an event category (Troop-section admins). Events that had it keep everything else and simply show no category.",
+    request: z.object({ ...tokenArg, categoryId: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    handler: async (ctx, args): Promise<{ ok: true }> => {
+      const { db, adult } = await requireAdult(ctx, args.token);
+      assertCanAct(adult);
+      await requireAdminSection(db, adult, "troop");
+      await db
+        .update(schema.calendarItems)
+        .set({ categoryId: null })
+        .where(eq(schema.calendarItems.categoryId, args.categoryId));
+      await db
+        .delete(schema.eventCategories)
+        .where(eq(schema.eventCategories.id, args.categoryId));
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 

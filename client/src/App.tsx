@@ -7805,6 +7805,7 @@ function CalendarItemRow(props: {
   isAdmin: boolean;
   inSharedList: boolean;
   family?: CalendarFamily;
+  categories?: Array<{ id: number; name: string; color: string }>;
 }) {
   const queryClient = useQueryClient();
   const setShared = useMutation({
@@ -7829,6 +7830,36 @@ function CalendarItemRow(props: {
   const item = props.item;
   const canManage = item.isMine || props.isAdmin;
   const [showAttendance, setShowAttendance] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(item.title);
+  const [editDate, setEditDate] = useState(item.eventDate);
+  const [editTime, setEditTime] = useState(timeTextToInput(item.eventTime));
+  const [editLocation, setEditLocation] = useState(item.location);
+  const [editCategoryId, setEditCategoryId] = useState(
+    item.categoryId != null ? String(item.categoryId) : "",
+  );
+  const [editNotes, setEditNotes] = useState(item.notes);
+  const [editError, setEditError] = useState("");
+  const updateItem = useMutation({
+    mutationFn: async () =>
+      await api.updateCalendarItem({
+        token: props.token,
+        itemId: item.id,
+        title: editTitle.trim(),
+        notes: editNotes.trim(),
+        eventDate: editDate,
+        eventTime: editTime ? timeInputToText(editTime) : item.eventTime,
+        location: editLocation.trim(),
+        categoryId: editCategoryId ? Number(editCategoryId) : null,
+      }),
+    onSuccess: () => {
+      setEditing(false);
+      setEditError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) =>
+      setEditError(e instanceof Error ? e.message : "That edit couldn't save."),
+  });
   const family = props.family;
   const myOptedIn = family ? item.optIns.some((o) => o.adultId === family.meId) : false;
   const scoutOptedIn = (scoutId: number) => item.optIns.some((o) => o.scoutId === scoutId);
@@ -7837,6 +7868,16 @@ function CalendarItemRow(props: {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-base font-medium">
           {item.title}
+          {item.categoryName ? (
+            <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 align-middle text-xs font-medium">
+              <span
+                aria-hidden
+                className="inline-block h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: item.categoryColor || "var(--dim)" }}
+              />
+              {item.categoryName}
+            </span>
+          ) : null}
           {props.inSharedList && item.mandatory ? (
             <span className="ml-2 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium">
               Mandatory
@@ -7846,6 +7887,7 @@ function CalendarItemRow(props: {
         <p className="text-sm text-[var(--dim)]">
           {formatDate(item.eventDate)}
           {item.eventTime ? ` · ${item.eventTime}` : ""}
+          {item.location ? ` · ${item.location}` : ""}
         </p>
       </div>
       {item.notes ? <p className="mt-0.5 text-sm text-[var(--dim)]">{item.notes}</p> : null}
@@ -7947,6 +7989,14 @@ function CalendarItemRow(props: {
           ) : null}
           <button
             type="button"
+            onClick={() => setEditing((v) => !v)}
+            aria-expanded={editing}
+            className="rounded-lg px-2 py-1 text-sm text-[var(--dim)]"
+          >
+            {editing ? "Close edit" : "Edit"}
+          </button>
+          <button
+            type="button"
             onClick={() => del.mutate()}
             aria-label={`Delete calendar item "${item.title}"`}
             className="rounded-lg px-2 py-1 text-sm text-[var(--dim)]"
@@ -7954,6 +8004,127 @@ function CalendarItemRow(props: {
             ✕ Delete
           </button>
         </div>
+      ) : null}
+      {canManage && editing ? (
+        <form
+          className="mt-2 rounded-xl bg-[var(--surface-alt)] p-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editTitle.trim()) {
+              setEditError("Give the item a title first.");
+              return;
+            }
+            if (!editDate) {
+              setEditError("Pick a date for the item.");
+              return;
+            }
+            updateItem.mutate();
+          }}
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor={`edit-title-${item.id}`} className="block text-sm font-medium">
+                Title
+              </label>
+              <input
+                id={`edit-title-${item.id}`}
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label htmlFor={`edit-date-${item.id}`} className="block text-sm font-medium">
+                Date
+              </label>
+              <input
+                id={`edit-date-${item.id}`}
+                type="date"
+                value={editDate}
+                onChange={(e) => setEditDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label htmlFor={`edit-time-${item.id}`} className="block text-sm font-medium">
+                Time
+              </label>
+              <input
+                id={`edit-time-${item.id}`}
+                type="time"
+                value={editTime}
+                onChange={(e) => setEditTime(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+              />
+              {!editTime && item.eventTime ? (
+                <p className="mt-1 text-xs text-[var(--dim)]">
+                  Current time note: “{item.eventTime}” — pick a time to replace it.
+                </p>
+              ) : null}
+            </div>
+            <div>
+              <label htmlFor={`edit-location-${item.id}`} className="block text-sm font-medium">
+                Location
+              </label>
+              <input
+                id={`edit-location-${item.id}`}
+                value={editLocation}
+                onChange={(e) => setEditLocation(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label htmlFor={`edit-category-${item.id}`} className="block text-sm font-medium">
+                Category
+              </label>
+              <select
+                id={`edit-category-${item.id}`}
+                value={editCategoryId}
+                onChange={(e) => setEditCategoryId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+              >
+                <option value="">No category</option>
+                {(props.categories ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor={`edit-notes-${item.id}`} className="block text-sm font-medium">
+                Notes
+              </label>
+              <input
+                id={`edit-notes-${item.id}`}
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+              />
+            </div>
+          </div>
+          {editError ? (
+            <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+              {editError}
+            </p>
+          ) : null}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="submit"
+              disabled={updateItem.isPending}
+              className="rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white disabled:opacity-60"
+            >
+              Save changes
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="rounded-lg px-3 py-2 text-sm text-[var(--dim)]"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       ) : null}
       {setShared.isError || setMandatory.isError || del.isError ? (
         <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
@@ -7964,11 +8135,16 @@ function CalendarItemRow(props: {
   );
 }
 
-function AddCalendarItemForm(props: { token: string }) {
+function AddCalendarItemForm(props: {
+  token: string;
+  categories: Array<{ id: number; name: string; color: string }>;
+}) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState("");
   const [eventDate, setEventDate] = useState("");
   const [eventTime, setEventTime] = useState("");
+  const [location, setLocation] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [notes, setNotes] = useState("");
   const [shared, setShared] = useState(false);
   const [mandatory, setMandatory] = useState(false);
@@ -7980,7 +8156,9 @@ function AddCalendarItemForm(props: { token: string }) {
         title: title.trim(),
         notes: notes.trim(),
         eventDate,
-        eventTime: eventTime.trim(),
+        eventTime: timeInputToText(eventTime),
+        location: location.trim(),
+        categoryId: categoryId ? Number(categoryId) : null,
         shared,
         mandatory,
       }),
@@ -7988,6 +8166,8 @@ function AddCalendarItemForm(props: { token: string }) {
       setTitle("");
       setEventDate("");
       setEventTime("");
+      setLocation("");
+      setCategoryId("");
       setNotes("");
       setShared(false);
       setMandatory(false);
@@ -8044,12 +8224,43 @@ function AddCalendarItemForm(props: { token: string }) {
             </label>
             <input
               id="cal-time"
+              type="time"
               value={eventTime}
               onChange={(e) => setEventTime(e.target.value)}
-              {...FIELDS.addCalendarItem.eventTime}
-              placeholder="e.g. 5:00 PM"
               className={inputCls}
             />
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="cal-location" className="block text-sm font-medium">
+              Location (optional)
+            </label>
+            <input
+              id="cal-location"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="e.g. Florence Public Library"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="cal-category" className="block text-sm font-medium">
+              Category (optional)
+            </label>
+            <select
+              id="cal-category"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              className={inputCls}
+            >
+              <option value="">No category</option>
+              {props.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
         <label htmlFor="cal-notes" className="mt-3 block text-sm font-medium">
@@ -8116,6 +8327,31 @@ function AddCalendarItemForm(props: { token: string }) {
 // own personal items, and troop birthdays placed on their dates.
 // Tapping a day filters the shared-event list below to that day; tapping
 // it again clears the filter.
+// Calendar times are stored as display text ("5:00 PM"); the forms use a
+// real time input ("17:00") and convert both ways. Unparseable text (e.g.
+// "All day") has no input value and is preserved as-is when untouched.
+function timeTextToInput(text: string): string {
+  const t = text.trim();
+  const m24 = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(t);
+  if (m24) return `${(m24[1] ?? "0").padStart(2, "0")}:${m24[2] ?? "00"}`;
+  const m12 = /^(\d{1,2}):([0-5]\d)\s*([AaPp])[Mm]$/.exec(t);
+  if (m12) {
+    let h = Number(m12[1] ?? "0") % 12;
+    if ((m12[3] ?? "A").toUpperCase() === "P") h += 12;
+    return `${String(h).padStart(2, "0")}:${m12[2] ?? "00"}`;
+  }
+  return "";
+}
+
+function timeInputToText(v: string): string {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(v);
+  if (!m) return "";
+  let h = Number(m[1] ?? "0");
+  const suffix = h >= 12 ? "PM" : "AM";
+  h = h % 12 === 0 ? 12 : h % 12;
+  return `${h}:${m[2] ?? "00"} ${suffix}`;
+}
+
 function CalendarMonthGrid(props: {
   sharedItems: CalendarData["sharedItems"];
   personalItems: CalendarData["myPersonalItems"];
@@ -8137,10 +8373,10 @@ function CalendarMonthGrid(props: {
   const eventsOn = (ds: string) => [
     ...props.sharedItems
       .filter((i) => i.eventDate === ds)
-      .map((i) => ({ key: `s-${i.id}`, title: i.title, personal: false })),
+      .map((i) => ({ key: `s-${i.id}`, title: i.title, personal: false, color: i.categoryColor })),
     ...props.personalItems
       .filter((i) => i.eventDate === ds)
-      .map((i) => ({ key: `p-${i.id}`, title: i.title, personal: true })),
+      .map((i) => ({ key: `p-${i.id}`, title: i.title, personal: true, color: i.categoryColor })),
   ];
   const birthdaysOn = (ds: string) =>
     (props.birthdays?.entries ?? []).filter((e) => e.birthday.slice(-5) === ds.slice(5));
@@ -8222,10 +8458,17 @@ function CalendarMonthGrid(props: {
                 {events.slice(0, 3).map((e) => (
                   <span
                     key={e.key}
+                    style={
+                      e.color
+                        ? { backgroundColor: `${e.color}2e`, borderLeft: `3px solid ${e.color}` }
+                        : undefined
+                    }
                     className={`block truncate rounded px-1 text-[10px] leading-4 ${
-                      e.personal
-                        ? "bg-[var(--surface-alt)] text-[var(--dim)]"
-                        : "bg-[var(--accent-soft)]"
+                      e.color
+                        ? ""
+                        : e.personal
+                          ? "bg-[var(--surface-alt)] text-[var(--dim)]"
+                          : "bg-[var(--accent-soft)]"
                     }`}
                   >
                     {e.title}
@@ -8505,6 +8748,7 @@ function CalendarTab(props: { token: string; isAdmin: boolean }) {
                     isAdmin={props.isAdmin}
                     inSharedList
                     family={family}
+                    categories={data.categories}
                   />
                 ))}
             </ul>
@@ -8588,13 +8832,14 @@ function CalendarTab(props: { token: string; isAdmin: boolean }) {
                 item={item}
                 isAdmin={props.isAdmin}
                 inSharedList={false}
+                categories={data.categories}
               />
             ))}
           </ul>
         )}
       </Section>
 
-      <AddCalendarItemForm token={props.token} />
+      <AddCalendarItemForm token={props.token} categories={data.categories} />
     </div>
   );
 }
@@ -11903,6 +12148,7 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
       {section === "troop" ? (
         <>
           <AdminSettings token={props.token} data={data} />
+          <AdminEventCategories token={props.token} />
           <AdminTestLogin token={props.token} enabled={data.testLoginEnabled} />
           <AdminPermissionSlips token={props.token} data={data} />
           <AdminActivityIdeas token={props.token} />
@@ -12270,6 +12516,199 @@ function AdminTestLogin(props: { token: string; enabled: boolean }) {
             ? "Disable the test login"
             : "Re-enable the test login"}
       </button>
+    </Section>
+  );
+}
+
+function EventCategoryRow(props: {
+  token: string;
+  category: { id: number; name: string; color: string };
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(props.category.name);
+  const [color, setColor] = useState(props.category.color);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: async () =>
+      await api.upsertEventCategory({
+        token: props.token,
+        categoryId: props.category.id,
+        name: name.trim(),
+        color,
+      }),
+    onSuccess: () => {
+      setSaved(true);
+      setError("");
+      queryClient.invalidateQueries();
+      setTimeout(() => setSaved(false), 3000);
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "That category couldn't save."),
+  });
+  const del = useMutation({
+    mutationFn: async () =>
+      await api.deleteEventCategory({ token: props.token, categoryId: props.category.id }),
+    onSuccess: () => queryClient.invalidateQueries(),
+    onError: (e) => setError(e instanceof Error ? e.message : "That category couldn't be deleted."),
+  });
+  const dirty = name.trim() !== props.category.name || color !== props.category.color;
+  const inputCls =
+    "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
+  return (
+    <li className="py-2.5">
+      <div className="flex flex-wrap items-end gap-2">
+        <span
+          aria-hidden
+          className="mb-2 inline-block h-4 w-4 shrink-0 rounded-full border border-[var(--border)]"
+          style={{ backgroundColor: color }}
+        />
+        <div className="min-w-40 flex-1">
+          <label htmlFor={`cat-name-${props.category.id}`} className="block text-xs font-medium text-[var(--dim)]">
+            Name
+          </label>
+          <input
+            id={`cat-name-${props.category.id}`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={inputCls}
+          />
+        </div>
+        <div>
+          <label htmlFor={`cat-color-${props.category.id}`} className="block text-xs font-medium text-[var(--dim)]">
+            Color
+          </label>
+          <input
+            id={`cat-color-${props.category.id}`}
+            type="color"
+            value={color}
+            onChange={(e) => setColor(e.target.value)}
+            className="h-10 w-14 cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--surface)] px-1 py-1"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={!dirty || !name.trim() || save.isPending}
+          onClick={() => save.mutate()}
+          className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          disabled={del.isPending}
+          onClick={() => del.mutate()}
+          className="rounded-lg px-2 py-2 text-sm text-[var(--dim)]"
+        >
+          Delete
+        </button>
+        {saved ? <span className="pb-2 text-sm text-[var(--accent)]">Saved ✓</span> : null}
+      </div>
+      {error ? (
+        <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+function AdminEventCategories(props: { token: string }) {
+  const queryClient = useQueryClient();
+  const calendar = useQuery({
+    queryKey: ["calendar", props.token],
+    queryFn: () => api.getCalendar({ token: props.token }),
+  });
+  const [newName, setNewName] = useState("");
+  const [newColor, setNewColor] = useState("#7a8b99");
+  const [error, setError] = useState("");
+  const add = useMutation({
+    mutationFn: async () =>
+      await api.upsertEventCategory({
+        token: props.token,
+        categoryId: null,
+        name: newName.trim(),
+        color: newColor,
+      }),
+    onSuccess: () => {
+      setNewName("");
+      setError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "That category couldn't be added."),
+  });
+  const inputCls =
+    "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
+  const cats = calendar.data?.categories ?? [];
+  return (
+    <Section title="Event categories">
+      <p className="py-1 text-sm text-[var(--dim)]">
+        Categories label calendar events and meetings — each one has a color that shows on
+        the calendar and in the event list. Rename a category or change its color here and
+        every event with that category updates. Deleting a category doesn't delete its
+        events; they just show no category.
+      </p>
+      {calendar.isPending ? (
+        <p className="py-2 text-sm text-[var(--dim)]">Loading categories…</p>
+      ) : cats.length === 0 ? (
+        <p className="py-2 text-sm text-[var(--dim)]">No categories yet — add the first one below.</p>
+      ) : (
+        <ul className="divide-y divide-[var(--border)]">
+          {cats.map((c) => (
+            <EventCategoryRow key={c.id} token={props.token} category={c} />
+          ))}
+        </ul>
+      )}
+      <form
+        className="mt-3 border-t border-[var(--border)] pt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!newName.trim()) {
+            setError("Give the new category a name first.");
+            return;
+          }
+          add.mutate();
+        }}
+      >
+        <h3 className="text-base font-medium">Add a category</h3>
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <div className="min-w-40 flex-1">
+            <label htmlFor="new-cat-name" className="block text-sm font-medium">
+              Name
+            </label>
+            <input
+              id="new-cat-name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="e.g. Cookie booth"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-cat-color" className="block text-sm font-medium">
+              Color
+            </label>
+            <input
+              id="new-cat-color"
+              type="color"
+              value={newColor}
+              onChange={(e) => setNewColor(e.target.value)}
+              className="h-10 w-14 cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--surface)] px-1 py-1"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={add.isPending}
+            className="rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white disabled:opacity-60"
+          >
+            Add category
+          </button>
+        </div>
+        {error ? (
+          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+            {error}
+          </p>
+        ) : null}
+      </form>
     </Section>
   );
 }
