@@ -12478,18 +12478,27 @@ function AdminAdults(props: { token: string; data: AdminData }) {
     queryFn: () => api.getRolePositions({ token: props.token }),
   });
   const [newName, setNewName] = useState("");
-  const [newPosition, setNewPosition] = useState("");
+  const [newPositions, setNewPositions] = useState<string[]>([]);
   const [error, setError] = useState("");
   const upsert = useMutation({
     mutationFn: async (args: { adultId: number | null; name: string; role: string; isAdmin: boolean }) =>
       await api.adminUpsertAdult({ token: props.token, ...args }),
     onSuccess: () => {
       setNewName("");
-      setNewPosition("");
+      setNewPositions([]);
       setError("");
       queryClient.invalidateQueries();
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Could not save that adult."),
+  });
+  const setRoles = useMutation({
+    mutationFn: async (args: { adultId: number; roleNames: string[]; keepCustomRoles: string[] }) =>
+      await api.adminSetAdultRoles({ token: props.token, ...args }),
+    onSuccess: () => {
+      setError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Those roles couldn't be saved."),
   });
   const resetPin = useMutation({
     mutationFn: async (adultId: number) => await api.adminResetPin({ token: props.token, adultId }),
@@ -12528,7 +12537,7 @@ function AdminAdults(props: { token: string; data: AdminData }) {
   return (
     <Section title="Adults — logins & roles">
       <p className="py-1 text-sm text-[var(--dim)]">
-        Edit a name or role and it saves as you finish each field. “Reset PIN” sets the temporary
+        Edit a name and it saves as you finish the field. Roles are assigned by ticking positions from the troop list under each member — they can't be typed in. “Reset PIN” sets the temporary
         PIN back to 1234; the adult picks a new one at their next login. “Issue temporary
         codeword” replaces the member's login codeword with a temporary one and shows it to
         you here, so you can give it to them personally — the site sends nothing. It's the
@@ -12553,6 +12562,10 @@ function AdminAdults(props: { token: string; data: AdminData }) {
             onIssueTempCode={() => issueTempCode.mutate(a.id)}
             tempCode={tempCodes[a.id]}
             onSetInactive={(inactive) => setInactive.mutate({ adultId: a.id, inactive })}
+            positions={positions.data?.positions ?? []}
+            onSetRoles={(roleNames, keepCustomRoles) =>
+              setRoles.mutate({ adultId: a.id, roleNames, keepCustomRoles })
+            }
           />
         ))}
       </ul>
@@ -12564,15 +12577,15 @@ function AdminAdults(props: { token: string; data: AdminData }) {
             setError("Give the new adult a name first.");
             return;
           }
-          upsert.mutate({ adultId: null, name: newName.trim(), role: newPosition, isAdmin: false });
+          upsert.mutate({ adultId: null, name: newName.trim(), role: newPositions.join(", "), isAdmin: false });
         }}
       >
         <h3 className="text-base font-medium">Add a new member</h3>
         <p className="text-xs text-[var(--dim)]">
           New members get the same base access as every other adult — a regular login, not
           admin — and start with the temporary PIN 1234, setting their own PIN at first
-          login. Leave the position on “No position” and they join with base access only; pick
-          a position only if they're already taking on that role.
+          login. Leave every position unticked and they join with base access only; tick
+          positions only if they're already taking on those roles.
         </p>
         <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
@@ -12588,23 +12601,28 @@ function AdminAdults(props: { token: string; data: AdminData }) {
             />
           </div>
           <div>
-            <label htmlFor="new-adult-position" className="block text-sm font-medium">
-              Position (optional)
-            </label>
-            <select
-              id="new-adult-position"
-              value={newPosition}
-              onChange={(e) => setNewPosition(e.target.value)}
-              className={`${inputCls} mt-1`}
-            >
-              <option value="">No position — base access</option>
+            <span className="block text-sm font-medium">Positions (optional)</span>
+            <div className="mt-1 flex flex-col gap-1.5">
               {(positions.data?.positions ?? []).map((p) => (
-                <option key={p.id} value={p.name}>
+                <label key={p.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={newPositions.includes(p.name)}
+                    onChange={(e) =>
+                      setNewPositions((prev) =>
+                        e.target.checked ? [...prev, p.name] : prev.filter((n) => n !== p.name),
+                      )
+                    }
+                    className="h-4 w-4 accent-[#4a6b57]"
+                  />
                   {p.name}
-                  {p.spotsLeft <= 0 ? " (full)" : ""}
-                </option>
+                  <span className="text-xs text-[var(--dim)]">
+                    ({p.assignees.length}/{p.capacity} filled)
+                    {p.spotsLeft <= 0 ? " — full" : ""}
+                  </span>
+                </label>
               ))}
-            </select>
+            </div>
           </div>
         </div>
         {error ? (
@@ -12632,10 +12650,18 @@ function AdultRow(props: {
   onIssueTempCode: () => void;
   tempCode?: string;
   onSetInactive: (inactive: boolean) => void;
+  positions: RolePositions["positions"];
+  onSetRoles: (roleNames: string[], keepCustomRoles: string[]) => void;
 }) {
   const a = props.adult;
   const [name, setName] = useState(a.name);
-  const [role, setRole] = useState(a.role);
+  const rolePartsList = a.role
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const heldLowers = new Set(rolePartsList.map((p) => p.toLowerCase()));
+  const positionLowers = new Set(props.positions.map((p) => p.name.toLowerCase()));
+  const customParts = rolePartsList.filter((p) => !positionLowers.has(p.toLowerCase()));
   const inputCls =
     "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
   return (
@@ -12650,28 +12676,75 @@ function AdultRow(props: {
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => {
-              if (name.trim() && name !== a.name) props.onSave(name.trim(), role, a.isAdmin);
+              if (name.trim() && name !== a.name) props.onSave(name.trim(), a.role, a.isAdmin);
             }}
             {...FIELDS.adminUpsertAdult.name}
             className={inputCls}
           />
         </div>
-        <div>
-          <label htmlFor={`adult-role-${a.id}`} className="block text-xs font-medium text-[var(--dim)]">
-            Role
-          </label>
-          <input
-            id={`adult-role-${a.id}`}
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-            onBlur={() => {
-              if (role !== a.role) props.onSave(name.trim() || a.name, role.trim(), a.isAdmin);
-            }}
-            {...FIELDS.adminUpsertAdult.role}
-            placeholder="No role"
-            className={inputCls}
-          />
+      </div>
+      <div className="mt-2">
+        <span className="block text-xs font-medium text-[var(--dim)]">
+          Roles — assigned from the troop positions
+        </span>
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5">
+          {props.positions.map((p) => {
+            const held = heldLowers.has(p.name.toLowerCase());
+            return (
+              <label key={p.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={held}
+                  onChange={(e) => {
+                    const next = props.positions
+                      .filter((x) =>
+                        x.id === p.id ? e.target.checked : heldLowers.has(x.name.toLowerCase()),
+                      )
+                      .map((x) => x.name);
+                    props.onSetRoles(next, customParts);
+                  }}
+                  aria-label={`Assign ${a.name} the ${p.name} role`}
+                  className="h-4 w-4 accent-[#4a6b57]"
+                />
+                {p.name}
+                <span className="text-xs text-[var(--dim)]">
+                  ({p.assignees.length}/{p.capacity} filled)
+                </span>
+              </label>
+            );
+          })}
         </div>
+        {customParts.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {customParts.map((part) => (
+              <span
+                key={part}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-medium"
+              >
+                {part}
+                <button
+                  type="button"
+                  aria-label={`Remove the ${part} role from ${a.name}`}
+                  onClick={() =>
+                    props.onSetRoles(
+                      props.positions
+                        .filter((x) => heldLowers.has(x.name.toLowerCase()))
+                        .map((x) => x.name),
+                      customParts.filter((c) => c !== part),
+                    )
+                  }
+                  className="font-bold leading-none"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <span className="text-xs text-[var(--dim)]">
+              Typed-in roles from before — keep them or remove them here; new roles come from
+              the positions list.
+            </span>
+          </div>
+        ) : null}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm">

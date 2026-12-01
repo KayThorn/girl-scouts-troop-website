@@ -5881,6 +5881,104 @@ export const Actions = {
     },
   }),
 
+  adminSetAdultRoles: defineAction({
+    description:
+      "Admin only: assigns an adult's roles from the troop positions list. The admin ticks positions (and chooses which of the adult's pre-existing typed-in, non-position roles to keep); the adult's role field is rewritten from the position names plus any kept custom roles. Role names that aren't real troop positions are rejected — roles can no longer be typed into existence. Assigning a position the adult has a pending sign-up for approves that sign-up and completes its admin task. The adult is notified when their roles change.",
+    request: z.object({
+      ...tokenArg,
+      adultId: z.number().int().positive(),
+      roleNames: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
+      keepCustomRoles: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    handler: async (ctx, args): Promise<{ ok: true }> => {
+      const { db, adult } = await requireAdult(ctx, args.token);
+      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      const targetRows = await db
+        .select()
+        .from(schema.adults)
+        .where(eq(schema.adults.id, args.adultId))
+        .limit(1);
+      const target = targetRows[0];
+      if (!target) throw new Error("That member no longer exists.");
+      const positionRows = await db
+        .select()
+        .from(schema.positions)
+        .orderBy(asc(schema.positions.sortOrder), asc(schema.positions.id));
+      const positionByLower = new Map(positionRows.map((p) => [p.name.toLowerCase(), p]));
+      const positionsError = (name: string) =>
+        new Error(
+          `Roles can only be assigned from the troop positions list — “${name}” isn't one of the troop positions.`,
+        );
+      // Every assigned name must be a real position.
+      const wantedLowers = new Set<string>();
+      for (const name of args.roleNames) {
+        const key = name.toLowerCase();
+        if (!positionByLower.has(key)) throw positionsError(name);
+        wantedLowers.add(key);
+      }
+      // The adult's current role parts that are NOT positions are their
+      // typed-in custom roles; the admin may keep or remove those, but can't
+      // invent new ones through this action either.
+      const currentParts = target.role
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const customParts = currentParts.filter((p) => !positionByLower.has(p.toLowerCase()));
+      const customLowers = new Set(customParts.map((p) => p.toLowerCase()));
+      const keepLowers = new Set<string>();
+      for (const name of args.keepCustomRoles) {
+        const key = name.toLowerCase();
+        if (!customLowers.has(key)) throw positionsError(name);
+        keepLowers.add(key);
+      }
+      const selectedPositions = positionRows.filter((p) => wantedLowers.has(p.name.toLowerCase()));
+      const keptCustom = customParts.filter((p) => keepLowers.has(p.toLowerCase()));
+      const newRole = [...selectedPositions.map((p) => p.name), ...keptCustom].join(", ");
+      const changed = newRole !== target.role;
+      if (changed) {
+        await db
+          .update(schema.adults)
+          .set({ role: newRole })
+          .where(eq(schema.adults.id, target.id));
+      }
+      // Assigning a position the adult already asked for approves that
+      // pending sign-up and completes the task it created on the admin page.
+      for (const position of selectedPositions) {
+        if (sameRole(target.role, position.name)) continue;
+        const pending = await db
+          .select()
+          .from(schema.roleSignups)
+          .where(eq(schema.roleSignups.adultId, target.id));
+        for (const signup of pending) {
+          if (signup.positionId !== position.id || signup.status !== "pending") continue;
+          await db
+            .update(schema.roleSignups)
+            .set({ status: "approved", resolvedAt: new Date() })
+            .where(eq(schema.roleSignups.id, signup.id));
+          if (signup.taskId != null) {
+            await db
+              .update(schema.tasks)
+              .set({ status: "done", completedAt: new Date() })
+              .where(eq(schema.tasks.id, signup.taskId));
+          }
+        }
+      }
+      if (changed && target.id !== adult.id) {
+        await notifyAdults(
+          db,
+          [target.id],
+          "role",
+          newRole
+            ? `Your troop roles were updated by the admin. You now hold: ${newRole}.`
+            : "Your troop roles were updated by the admin. You don't hold any positions right now.",
+        );
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   adminUpsertPosition: defineAction({
     description: "Admin only: adds a new volunteer position or updates a position's name, description, and capacity (how many adults can hold it at once — 1 for single-person roles, more for shared ones).",
     request: z.object({
