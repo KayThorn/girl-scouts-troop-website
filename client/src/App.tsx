@@ -12715,10 +12715,32 @@ function AdminAdults(props: { token: string; data: AdminData }) {
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Those roles couldn't be saved."),
   });
+  const [resetFeedback, setResetFeedback] = useState<{
+    id: number;
+    status: "saving" | "saved" | "error";
+    message?: string;
+  } | null>(null);
   const resetPin = useMutation({
     mutationFn: async (args: { adultId: number; tempPin: string }) =>
       await api.adminResetPin({ token: props.token, ...args }),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onMutate: (args) => setResetFeedback({ id: args.adultId, status: "saving" }),
+    onSuccess: (_res, args) => {
+      setResetFeedback({ id: args.adultId, status: "saved" });
+      queryClient.invalidateQueries();
+      setTimeout(
+        () =>
+          setResetFeedback((cur) =>
+            cur && cur.id === args.adultId && cur.status === "saved" ? null : cur,
+          ),
+        4000,
+      );
+    },
+    onError: (e, args) =>
+      setResetFeedback({
+        id: args.adultId,
+        status: "error",
+        message: e instanceof Error ? e.message : "That reset couldn't be saved.",
+      }),
   });
   const [tempCodes, setTempCodes] = useState<Record<number, string>>({});
   const issueTempCode = useMutation({
@@ -12776,6 +12798,7 @@ function AdminAdults(props: { token: string; data: AdminData }) {
               upsert.mutate({ adultId: a.id, name, role, isAdmin })
             }
             onResetPin={(tempPin) => resetPin.mutate({ adultId: a.id, tempPin })}
+            resetFeedback={resetFeedback && resetFeedback.id === a.id ? resetFeedback : undefined}
             onIssueTempCode={() => issueTempCode.mutate(a.id)}
             tempCode={tempCodes[a.id]}
             onSetInactive={(inactive) => setInactive.mutate({ adultId: a.id, inactive })}
@@ -12879,6 +12902,7 @@ function AdultRow(props: {
   adult: AdminData["adults"][number];
   onSave: (name: string, role: string, isAdmin: boolean) => void;
   onResetPin: (tempPin: string) => void;
+  resetFeedback?: { status: "saving" | "saved" | "error"; message?: string };
   onIssueTempCode: () => void;
   tempCode?: string;
   onSetInactive: (inactive: boolean) => void;
@@ -13006,6 +13030,19 @@ function AdultRow(props: {
             Reset PIN
           </button>
         </span>
+        {props.resetFeedback ? (
+          props.resetFeedback.status === "saving" ? (
+            <span className="text-xs text-[var(--dim)]">Saving…</span>
+          ) : props.resetFeedback.status === "saved" ? (
+            <span className="text-xs font-medium text-[var(--accent)]">
+              ✓ Temporary PIN saved
+            </span>
+          ) : (
+            <span role="alert" className="text-xs text-[var(--danger)]">
+              {props.resetFeedback.message ?? "That reset couldn't be saved."}
+            </span>
+          )
+        ) : null}
         <button
           type="button"
           onClick={props.onIssueTempCode}
