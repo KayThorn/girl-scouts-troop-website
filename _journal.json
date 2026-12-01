@@ -1,0 +1,328 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796076330630,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796076330630,
+      "tag": "0002_troop_site_tables_and_seed",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796076575309,
+      "tag": "0003_index_tasks_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796077620712,
+      "tag": "0004_add_birthday_visibility_flags",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796077620712,
+      "tag": "0005_set_troop_number_and_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796077963680,
+      "tag": "0006_add_calendar_items_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796077963680,
+      "tag": "0007_add_badges_updates_notifications_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796078188405,
+      "tag": "0008_add_order_items_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796078188405,
+      "tag": "0009_add_order_catalog_repository",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796078188405,
+      "tag": "0010_add_clothing_sizes_to_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796078675064,
+      "tag": "0011_add_activity_ideas_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796078935939,
+      "tag": "0012_add_role_task_assignment",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796081515120,
+      "tag": "0013_add_level_selection_to_order_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796081515120,
+      "tag": "0014_add_essentials_clothing_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796082319865,
+      "tag": "0015_add_round_up_and_receipt_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1796082638254,
+      "tag": "0016_correct_clothing_product_codes_from_shop_cross_reference",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796083308316,
+      "tag": "0017_add_positions_and_role_signups",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796083515906,
+      "tag": "0018_add_profile_health_and_schedule_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796083515906,
+      "tag": "0019_add_event_mandatory_flag_and_optins",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796083703815,
+      "tag": "0020_add_photo_opt_in_to_adults",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796084147435,
+      "tag": "0021_add_contact_info_and_sharing_to_adults",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796084147435,
+      "tag": "0022_add_setup_na_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1796084147435,
+      "tag": "0023_add_address_to_adults",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1796085170339,
+      "tag": "0024_add_attendance_notes_contacts_login_requests_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1796086254835,
+      "tag": "0025_add_inactive_date_to_adults",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1796086254835,
+      "tag": "0026_add_member_messages_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1796087060480,
+      "tag": "0027_add_login_2fa_codeword_and_credential_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1796087212845,
+      "tag": "0028_add_scout_restrictions_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1796087437050,
+      "tag": "0029_add_permission_slips_and_compliance_flags",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1796088554908,
+      "tag": "0030_add_round_up_allocations_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1796088554908,
+      "tag": "0031_add_session_last_seen_for_idle_timeout",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796089476546,
+      "tag": "0032_add_bottoms_and_shoe_sizes_to_scouts",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796089476546,
+      "tag": "0033_add_clothing_sizes_to_adults",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796089476546,
+      "tag": "0034_add_favorites_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796089476546,
+      "tag": "0035_add_birthday_gift_prompt_dismissals",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796089476546,
+      "tag": "0036_add_account_funds_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1796089476546,
+      "tag": "0037_add_religious_affiliation_and_holiday_observances",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796089823915,
+      "tag": "0038_add_scout_to_badge_interest",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796090311131,
+      "tag": "0039_add_last_verified_to_trusted_networks",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1796091870621,
+      "tag": "0040_add_shop_url_to_order_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1796091870621,
+      "tag": "0041_add_badge_assignment_and_payment_ack_to_order_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1796091870621,
+      "tag": "0042_add_hidden_test_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1796094019848,
+      "tag": "0043_add_shop_links_to_order_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1796094800462,
+      "tag": "0044_initiate_cloudflare_migration",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1796095081268,
+      "tag": "0045_rename_pages_step_to_worker_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796099580631,
+      "tag": "0046_mark_data_imported_migration_step_done",
+      "breakpoints": true
+    }
+  ]
+}
