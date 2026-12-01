@@ -4008,6 +4008,21 @@ export const Actions = {
       return { ok: true };
     },
   }),
+
+  clearNotifications: defineAction({
+    description: "Clears the logged-in adult's 'What's new for you' list. Notification rows are per-adult copies (one row per recipient), so this deletes only the acting adult's own copies — the troop updates themselves and every other member's list are untouched, and notifications that arrive afterwards still show up.",
+    request: z.object({ ...tokenArg }),
+    response: z.object({ ok: z.literal(true) }),
+    handler: async (ctx, args): Promise<{ ok: true }> => {
+      const { db, adult } = await requireAdult(ctx, args.token);
+      assertCanAct(adult);
+      await db
+        .delete(schema.notifications)
+        .where(eq(schema.notifications.adultId, adult.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
   getOrderItems: defineAction({
     description: "Returns the next troop order: every requested item with who requested it, its status (Requested / Ordered / Received), its price when one is known (from the order repository, or the price recorded in a badge's catalog notes), and whether the requesting family has confirmed they received it. Also returns the logged-in adult's round-up choice and what it adds to their order, how that round-up is split between their scouts and the general troop reserves (per-destination percents and cent amounts), their estimated total (items + round-up + estimated tax and shipping from the admin's estimate settings), plus — for the admin — every adult's round-up with its split and the total heading to the troop reserve.",
     request: z.object({ ...tokenArg }),

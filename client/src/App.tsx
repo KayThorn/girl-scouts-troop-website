@@ -5008,6 +5008,16 @@ function UpdatesTab(props: { token: string; isAdmin: boolean }) {
     mutationFn: async (updateId: number) => await api.deleteUpdate({ token: props.token, updateId }),
     onSuccess: () => queryClient.invalidateQueries(),
   });
+  const [clearError, setClearError] = useState("");
+  const clear = useMutation({
+    mutationFn: async () => await api.clearNotifications({ token: props.token }),
+    onSuccess: () => {
+      setClearError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) =>
+      setClearError(e instanceof Error ? e.message : "That list couldn't be cleared — try again."),
+  });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -5026,6 +5036,23 @@ function UpdatesTab(props: { token: string; isAdmin: boolean }) {
         {notif.isPending ? (
           <p className="py-2 text-sm text-[var(--dim)]">Loading your notifications…</p>
         ) : nData && nData.notifications.length > 0 ? (
+          <>
+          <div className="flex items-center justify-between gap-2 py-1">
+            <p className="text-xs text-[var(--dim)]">
+              Only clears your own list — everyone else keeps theirs.
+            </p>
+            <button
+              type="button"
+              onClick={() => clear.mutate()}
+              disabled={clear.isPending}
+              className="shrink-0 rounded-lg px-2 py-0.5 text-sm text-[var(--dim)] underline disabled:opacity-50"
+            >
+              {clear.isPending ? "Clearing…" : "Clear all"}
+            </button>
+          </div>
+          {clearError ? (
+            <p className="py-1 text-sm text-[var(--danger)]">{clearError}</p>
+          ) : null}
           <ul className="divide-y divide-[var(--border)]">
             {nData.notifications.map((n) => (
               <li key={n.id} className="flex items-start gap-2.5 py-2.5">
@@ -5049,6 +5076,7 @@ function UpdatesTab(props: { token: string; isAdmin: boolean }) {
               </li>
             ))}
           </ul>
+          </>
         ) : (
           <p className="py-2 text-sm text-[var(--dim)]">
             Nothing new yet. You'll get a notification here — and a count on the bell — whenever
