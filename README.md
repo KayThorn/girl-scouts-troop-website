@@ -44,3 +44,5 @@ See `wrangler.toml` for the same settings in file form, and
   (logins + D1 database), plus `worker/space-sdk/`, the small standalone
   package the site's code imports its runtime from on this hosting;
   see `MIGRATION.md`, “The backend port”
+
+Site changes are edited directly in this repo; Cloudflare rebuilds on push.
