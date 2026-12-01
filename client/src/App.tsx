@@ -10383,7 +10383,7 @@ function AdminRecords(props: { token: string }) {
 }
 
 // Second-login requests from families. Approving creates the new login
-// (temporary PIN 1234) linked only to that scout.
+// (temporary PIN set by the admin) linked only to that scout.
 // Admin inbox: the messages and feature requests members sent from the
 // home page ("Message the admin & feature requests"). Each one also made
 // a task on the admin's page when it arrived; deleting here just clears
@@ -10465,8 +10465,9 @@ function AdminLoginRequests(props: { token: string }) {
     queryFn: () => api.adminGetLoginRequests({ token: props.token }),
   });
   const [error, setError] = useState("");
+  const [tempPins, setTempPins] = useState<Record<number, string>>({});
   const resolve = useMutation({
-    mutationFn: async (args: { requestId: number; approve: boolean }) =>
+    mutationFn: async (args: { requestId: number; approve: boolean; tempPin?: string }) =>
       await api.adminResolveLoginRequest({ token: props.token, ...args }),
     onSuccess: () => {
       setError("");
@@ -10481,8 +10482,8 @@ function AdminLoginRequests(props: { token: string }) {
     <Section title="Second login requests">
       <p className="py-1 text-sm text-[var(--dim)]">
         Families can ask for a login for another adult in their scout's life. Approving creates
-        a regular login with the temporary PIN 1234, linked ONLY to that scout — that person
-        will see just their scout.
+        a regular login with the temporary PIN in the box beside the Approve button (1234 if you
+        don't change it), linked ONLY to that scout — that person will see just their scout.
       </p>
       {requests.isPending ? (
         <p className="py-2 text-sm text-[var(--dim)]">Loading requests…</p>
@@ -10508,11 +10509,18 @@ function AdminLoginRequests(props: { token: string }) {
                     {r.phone ? ` · ${r.phone}` : ""}
                   </p>
                   {r.notes ? <p className="mt-0.5 text-sm">{r.notes}</p> : null}
-                  <div className="mt-2 flex gap-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      value={tempPins[r.id] ?? "1234"}
+                      onChange={(e) => setTempPins((m) => ({ ...m, [r.id]: e.target.value }))}
+                      {...FIELDS.adminResolveLoginRequest.tempPin}
+                      aria-label={`Temporary PIN for ${r.name}`}
+                      className="w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm"
+                    />
                     <button
                       type="button"
                       disabled={resolve.isPending}
-                      onClick={() => resolve.mutate({ requestId: r.id, approve: true })}
+                      onClick={() => resolve.mutate({ requestId: r.id, approve: true, tempPin: (tempPins[r.id] ?? "1234").trim() || "1234" })}
                       className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
                     >
                       Approve — create the login
@@ -12683,13 +12691,15 @@ function AdminAdults(props: { token: string; data: AdminData }) {
     queryFn: () => api.getRolePositions({ token: props.token }),
   });
   const [newName, setNewName] = useState("");
+  const [newTempPin, setNewTempPin] = useState("1234");
   const [newPositions, setNewPositions] = useState<string[]>([]);
   const [error, setError] = useState("");
   const upsert = useMutation({
-    mutationFn: async (args: { adultId: number | null; name: string; role: string; isAdmin: boolean }) =>
+    mutationFn: async (args: { adultId: number | null; name: string; role: string; isAdmin: boolean; tempPin?: string }) =>
       await api.adminUpsertAdult({ token: props.token, ...args }),
     onSuccess: () => {
       setNewName("");
+      setNewTempPin("1234");
       setNewPositions([]);
       setError("");
       queryClient.invalidateQueries();
@@ -12706,7 +12716,8 @@ function AdminAdults(props: { token: string; data: AdminData }) {
     onError: (e) => setError(e instanceof Error ? e.message : "Those roles couldn't be saved."),
   });
   const resetPin = useMutation({
-    mutationFn: async (adultId: number) => await api.adminResetPin({ token: props.token, adultId }),
+    mutationFn: async (args: { adultId: number; tempPin: string }) =>
+      await api.adminResetPin({ token: props.token, ...args }),
     onSuccess: () => queryClient.invalidateQueries(),
   });
   const [tempCodes, setTempCodes] = useState<Record<number, string>>({});
@@ -12743,7 +12754,8 @@ function AdminAdults(props: { token: string; data: AdminData }) {
     <Section title="Adults — logins & roles">
       <p className="py-1 text-sm text-[var(--dim)]">
         Edit a name and it saves as you finish the field. Roles are assigned by ticking positions from the troop list under each member — they can't be typed in. “Reset PIN” sets the temporary
-        PIN back to 1234; the adult picks a new one at their next login. “Issue temporary
+        PIN to whatever is in the box beside the button — you choose the temporary PIN (it starts
+        filled in as 1234); the adult picks a new one at their next login. “Issue temporary
         codeword” replaces the member's login codeword with a temporary one and shows it to
         you here, so you can give it to them personally — the site sends nothing. It's the
         way back in when their codeword locked after too many wrong tries, or they never set
@@ -12763,7 +12775,7 @@ function AdminAdults(props: { token: string; data: AdminData }) {
             onSave={(name, role, isAdmin) =>
               upsert.mutate({ adultId: a.id, name, role, isAdmin })
             }
-            onResetPin={() => resetPin.mutate(a.id)}
+            onResetPin={(tempPin) => resetPin.mutate({ adultId: a.id, tempPin })}
             onIssueTempCode={() => issueTempCode.mutate(a.id)}
             tempCode={tempCodes[a.id]}
             onSetInactive={(inactive) => setInactive.mutate({ adultId: a.id, inactive })}
@@ -12782,14 +12794,14 @@ function AdminAdults(props: { token: string; data: AdminData }) {
             setError("Give the new adult a name first.");
             return;
           }
-          upsert.mutate({ adultId: null, name: newName.trim(), role: newPositions.join(", "), isAdmin: false });
+          upsert.mutate({ adultId: null, name: newName.trim(), role: newPositions.join(", "), isAdmin: false, tempPin: newTempPin.trim() || "1234" });
         }}
       >
         <h3 className="text-base font-medium">Add a new member</h3>
         <p className="text-xs text-[var(--dim)]">
           New members get the same base access as every other adult — a regular login, not
-          admin — and start with the temporary PIN 1234, setting their own PIN at first
-          login. Leave every position unticked and they join with base access only; tick
+          admin — and start with the temporary PIN below (1234 unless you change it),
+          setting their own PIN at first login. Leave every position unticked and they join with base access only; tick
           positions only if they're already taking on those roles.
         </p>
         <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -12804,6 +12816,21 @@ function AdminAdults(props: { token: string; data: AdminData }) {
               {...FIELDS.adminUpsertAdult.name}
               className={`${inputCls} mt-1`}
             />
+          </div>
+          <div>
+            <label htmlFor="new-adult-temp-pin" className="block text-sm font-medium">
+              Temporary PIN
+            </label>
+            <input
+              id="new-adult-temp-pin"
+              value={newTempPin}
+              onChange={(e) => setNewTempPin(e.target.value)}
+              {...FIELDS.adminUpsertAdult.tempPin}
+              className={`${inputCls} mt-1`}
+            />
+            <p className="mt-1 text-xs text-[var(--dim)]">
+              They log in with this once, then set their own PIN.
+            </p>
           </div>
           <div>
             <span className="block text-sm font-medium">Positions (optional)</span>
@@ -12851,7 +12878,7 @@ function AdultRow(props: {
   token: string;
   adult: AdminData["adults"][number];
   onSave: (name: string, role: string, isAdmin: boolean) => void;
-  onResetPin: () => void;
+  onResetPin: (tempPin: string) => void;
   onIssueTempCode: () => void;
   tempCode?: string;
   onSetInactive: (inactive: boolean) => void;
@@ -12860,6 +12887,7 @@ function AdultRow(props: {
 }) {
   const a = props.adult;
   const [name, setName] = useState(a.name);
+  const [tempPin, setTempPin] = useState("1234");
   const rolePartsList = a.role
     .split(",")
     .map((p) => p.trim())
@@ -12962,13 +12990,22 @@ function AdultRow(props: {
           />
           Site admin
         </label>
-        <button
-          type="button"
-          onClick={props.onResetPin}
-          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm"
-        >
-          Reset PIN to 1234
-        </button>
+        <span className="flex items-center gap-1.5">
+          <input
+            value={tempPin}
+            onChange={(e) => setTempPin(e.target.value)}
+            {...FIELDS.adminResetPin.tempPin}
+            aria-label={`Temporary PIN for ${a.name}`}
+            className="w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm"
+          />
+          <button
+            type="button"
+            onClick={() => props.onResetPin(tempPin.trim() || "1234")}
+            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm"
+          >
+            Reset PIN
+          </button>
+        </span>
         <button
           type="button"
           onClick={props.onIssueTempCode}

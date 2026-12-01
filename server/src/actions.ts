@@ -3135,13 +3135,14 @@ export const Actions = {
   }),
 
   adminUpsertAdult: defineAction({
-    description: "Admin only: adds a new adult login or updates an adult's name, role, and admin flag. New adults start with the temporary PIN 1234.",
+    description: "Admin only: adds a new adult login or updates an adult's name, role, and admin flag. New adults start with the temporary PIN the admin sets (1234 when she leaves it as-is).",
     request: z.object({
       ...tokenArg,
       adultId: z.number().int().positive().nullable().default(null),
       name: z.string().trim().min(1).max(80),
       role: z.string().max(120).default(""),
       isAdmin: z.boolean().default(false),
+      tempPin: z.string().trim().min(4).max(32).default(TEMP_PIN),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
@@ -3163,8 +3164,8 @@ export const Actions = {
           role: args.role,
           isAdmin: args.isAdmin ? 1 : 0,
           pinSalt: salt,
-          pinHash: await hashPin(salt, TEMP_PIN),
-          pinText: TEMP_PIN,
+          pinHash: await hashPin(salt, args.tempPin),
+          pinText: args.tempPin,
           mustChangePin: 1,
         })
         .returning({ id: schema.adults.id });
@@ -3217,8 +3218,8 @@ export const Actions = {
   }),
 
   adminResetPin: defineAction({
-    description: "Admin only: resets an adult's PIN to the temporary PIN 1234 and requires a change at next login.",
-    request: z.object({ ...tokenArg, adultId: z.number().int().positive() }),
+    description: "Admin only: resets an adult's PIN to the temporary PIN the admin chooses (1234 when she leaves it as-is) and requires a change at next login.",
+    request: z.object({ ...tokenArg, adultId: z.number().int().positive(), tempPin: z.string().trim().min(4).max(32).default(TEMP_PIN), }),
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
@@ -3228,7 +3229,7 @@ export const Actions = {
       if (!target) throw new Error("That adult no longer exists.");
       await db
         .update(schema.adults)
-        .set({ pinHash: await hashPin(target.pinSalt, TEMP_PIN), pinText: TEMP_PIN, mustChangePin: 1 })
+        .set({ pinHash: await hashPin(target.pinSalt, args.tempPin), pinText: args.tempPin, mustChangePin: 1 })
         .where(eq(schema.adults.id, args.adultId));
       ctx.invalidateQueries();
       return { ok: true };
@@ -7224,7 +7225,7 @@ export const Actions = {
             title: `Second login request: ${args.name} for ${scoutName(args.scoutId)}`,
             notes:
               `${adult.name} asked for a login for ${args.name} (${args.relationship} of ${scoutName(args.scoutId)}). ` +
-              "Approving creates a regular login with the temporary PIN 1234, linked ONLY to that scout — they will see just that scout. " +
+              "Approving creates a regular login with a temporary PIN the admin sets, linked ONLY to that scout — they will see just that scout. " +
               "Open Admin → People → Second login requests to approve or decline.",
             assigneeType: "adult",
             adultId: admin.id,
@@ -7460,11 +7461,12 @@ export const Actions = {
   }),
 
   adminResolveLoginRequest: defineAction({
-    description: "Admin only: approves or declines a pending second-login request. Approving creates a regular adult login for the requested person (temporary PIN 1234, must change it at first login) linked ONLY to the requested scout — their view is limited to that scout — and completes the request's task. Either way the requesting adult is notified.",
+    description: "Admin only: approves or declines a pending second-login request. Approving creates a regular adult login for the requested person (temporary PIN the admin sets — 1234 when she leaves it as-is — must change it at first login) linked ONLY to the requested scout — their view is limited to that scout — and completes the request's task. Either way the requesting adult is notified.",
     request: z.object({
       ...tokenArg,
       requestId: z.number().int().positive(),
       approve: z.boolean(),
+      tempPin: z.string().trim().min(4).max(32).default(TEMP_PIN),
     }),
     response: z.object({ ok: z.literal(true), createdAdultId: z.number().nullable() }),
     handler: async (
@@ -7493,8 +7495,8 @@ export const Actions = {
             email: request.email,
             phone: request.phone,
             pinSalt: salt,
-            pinHash: await hashPin(salt, TEMP_PIN),
-            pinText: TEMP_PIN,
+            pinHash: await hashPin(salt, args.tempPin),
+            pinText: args.tempPin,
             mustChangePin: 1,
           })
           .returning({ id: schema.adults.id });
@@ -7527,7 +7529,7 @@ export const Actions = {
           [request.requestedByAdultId],
           "login",
           args.approve
-            ? `The login for ${request.name} was approved — they can log in with the temporary PIN 1234 and will see only ${scoutName(request.scoutId)}.`
+            ? `The login for ${request.name} was approved — they can log in with the temporary PIN ${args.tempPin} and will see only ${scoutName(request.scoutId)}.`
             : `The login request for ${request.name} wasn't approved this time.`,
         );
       }
