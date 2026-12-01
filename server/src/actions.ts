@@ -332,6 +332,68 @@ function roleGranted(
   );
 }
 
+// --- Admin-section access by role ---
+// The admin area is split into sections (the same keys the client's
+// Admin tab uses). The admin (is_admin) can open all of them. A role
+// (position) can also be given access to chosen sections — stored on
+// the position itself (positions.adminSections, a comma-separated list
+// of section keys) and set from Admin → Roles. A member whose role
+// grants a section can open that section and use its actions; every
+// admin action checks its section server-side (requireAdminSection),
+// so this is enforcement, not just hidden buttons. Positions with no
+// sections listed grant nothing — the long-standing behavior.
+const ADMIN_SECTIONS = [
+  "tasks",
+  "inbox",
+  "badges",
+  "order",
+  "fees",
+  "people",
+  "roles",
+  "report",
+  "records",
+  "troop",
+  "migration",
+] as const;
+type AdminSection = (typeof ADMIN_SECTIONS)[number];
+
+async function adminSectionsFor(
+  db: Db,
+  adult: typeof schema.adults.$inferSelect,
+): Promise<AdminSection[]> {
+  if (adult.isAdmin === 1) return [...ADMIN_SECTIONS];
+  const mine = roleParts(adult.role);
+  if (mine.length === 0) return [];
+  const rows = await db.select().from(schema.positions);
+  const granted = new Set<string>();
+  for (const p of rows) {
+    if (!mine.includes(p.name.trim().toLowerCase())) continue;
+    for (const key of parseKeyList(p.adminSections)) {
+      if ((ADMIN_SECTIONS as readonly string[]).includes(key)) granted.add(key);
+    }
+  }
+  return ADMIN_SECTIONS.filter((key) => granted.has(key));
+}
+
+async function hasAdminSection(
+  db: Db,
+  adult: typeof schema.adults.$inferSelect,
+  section: AdminSection,
+): Promise<boolean> {
+  if (adult.isAdmin === 1) return true;
+  return (await adminSectionsFor(db, adult)).includes(section);
+}
+
+async function requireAdminSection(
+  db: Db,
+  adult: typeof schema.adults.$inferSelect,
+  section: AdminSection,
+): Promise<void> {
+  if (!(await hasAdminSection(db, adult, section))) {
+    throw new Error("Admins only.");
+  }
+}
+
 // Settings-page guard: profile/preference changes must be authorized with
 // the adult's current PIN. Throws (so nothing saves) when the PIN is
 // missing or doesn't match.
@@ -426,6 +488,7 @@ async function canTouchTask(
   task: typeof schema.tasks.$inferSelect,
 ): Promise<boolean> {
   if (adult.isAdmin === 1) return true;
+  if (await hasAdminSection(db, adult, "tasks")) return true;
   if (task.assigneeType === "troop") return true;
   if (task.assigneeType === "adult") return task.adultId === adult.id;
   if (task.assigneeType === "role") return sameRole(adult.role, task.assigneeRole);
@@ -1745,6 +1808,9 @@ export const Actions = {
       ),
       troopTasks: z.array(taskOut),
       settings: settingsOut,
+      // Which Admin sections this member may open: every section for the
+      // admin, the sections their roles grant otherwise (usually none).
+      adminSections: z.array(z.string()),
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
@@ -1844,6 +1910,7 @@ export const Actions = {
           ? []
           : allTasks.filter((t) => t.assigneeType === "troop").map(out),
         settings: await settingsMap(db),
+        adminSections: await adminSectionsFor(db, adult),
       };
     },
   }),
@@ -2579,22 +2646,25 @@ export const Actions = {
       let scoutId: number | null = null;
       let assigneeRole = "";
       let roleHolderIds: number[] = [];
+      // The admin — or a member whose role grants the Tasks admin
+      // section — can assign tasks to anyone, like in Admin -> Tasks.
+      const canManageTasks = await hasAdminSection(db, adult, "tasks");
       if (args.assigneeType === "adult") {
         adultId = args.assigneeId ?? adult.id;
-        if (adultId !== adult.id && adult.isAdmin !== 1) {
+        if (adultId !== adult.id && !canManageTasks) {
           throw new Error("Only the admin can assign a task to another adult.");
         }
       } else if (args.assigneeType === "scout") {
         scoutId = args.assigneeId;
         if (scoutId == null) throw new Error("Pick a scout for this task.");
-        if (adult.isAdmin !== 1) {
+        if (!canManageTasks) {
           const ids = await linkedScoutIds(db, adult.id);
           if (!ids.includes(scoutId)) {
             throw new Error("You can only add tasks for your own scout.");
           }
         }
       } else if (args.assigneeType === "role") {
-        if (adult.isAdmin !== 1) {
+        if (!canManageTasks) {
           throw new Error("Only the admin can assign a task to a role.");
         }
         assigneeRole = args.assigneeRole.trim();
@@ -2669,7 +2739,7 @@ export const Actions = {
     handler: async (ctx, args): Promise<{ created: number; skipped: number }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
       assertCanAct(adult);
-      if (adult.isAdmin !== 1) {
+      if (!(await hasAdminSection(db, adult, "tasks"))) {
         throw new Error("Only the admin can assign a task to all scouts.");
       }
       const res = await assignTaskToAllScouts(db, {
@@ -2835,7 +2905,7 @@ export const Actions = {
   }),
 
   getAdminData: defineAction({
-    description: "Admin only: everyone, every link, every task, and troop settings for the admin area.",
+    description: "Admin area data: everyone, every link, every task, and troop settings. The admin gets all of it; a member whose role grants admin sections gets only the parts their sections cover (people, tasks, fees), with personal details in the people part redacted under the same per-detail rules as the roster unless their role is granted that detail.",
     request: z.object({ ...tokenArg }),
     response: z.object({
       adults: z.array(
@@ -2852,7 +2922,45 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      const mySections = await adminSectionsFor(db, adult);
+      if (mySections.length === 0) throw new Error("Admins only.");
+      const canPeople = mySections.includes("people");
+      // Scouts ride along with People — and with Troop & ideas, whose
+      // permission-slip form picks scouts from this list. Their health
+      // and birthday fields are redacted below for non-admin viewers
+      // under the same per-detail rules as adults'. Names and levels
+      // are roster information every member can already see.
+      const canTasks = mySections.includes("tasks");
+      const canFees = mySections.includes("fees");
+      // Troop settings feed the Troop & ideas screens and the order /
+      // fee screens' estimates, so any of those sections includes them.
+      const canSettings =
+        mySections.includes("troop") || mySections.includes("order") || canFees;
+      // Personal-detail redaction for non-admin viewers, mirroring the
+      // roster: a detail shows when the owner opted in to sharing it,
+      // when it's the viewer's own record, or when one of the viewer's
+      // roles is granted that detail type. Health details have no
+      // sharing opt-in — own record or a health grant only. The admin
+      // sees everything.
+      const grants = await loadVisibilityGrants(db);
+      const detailOk = (
+        a: typeof schema.adults.$inferSelect,
+        detail: VisibilityDetail,
+      ): boolean =>
+        adult.isAdmin === 1 ||
+        a.id === adult.id ||
+        (detail === "birthdays"
+          ? a.showBirthday === 1
+          : detail === "health"
+            ? false
+            : a.contactSharing === "troop") ||
+        roleGranted(grants, detail, adult.role);
+      const scoutHealthOk = (): boolean =>
+        adult.isAdmin === 1 || roleGranted(grants, "health", adult.role);
+      const scoutBirthdayOk = (sc: typeof schema.scouts.$inferSelect): boolean =>
+        adult.isAdmin === 1 ||
+        sc.showBirthday === 1 ||
+        roleGranted(grants, "birthdays", adult.role);
       const { allAdults, allScouts, adultName, scoutName } = await nameMaps(db);
       const lockedChallenges = await db
         .select()
@@ -2871,7 +2979,9 @@ export const Actions = {
         .from(schema.fees)
         .orderBy(asc(schema.fees.dueDate), asc(schema.fees.id));
       return {
-        adults: allAdults
+        adults: !canPeople
+          ? []
+          : allAdults
           // The hidden test account isn't a troop member — it never
           // appears in People management.
           .filter((a) => a.isTestAccount !== 1)
@@ -2883,7 +2993,7 @@ export const Actions = {
             role: a.role,
             isAdmin: a.isAdmin === 1,
             mustChangePin: a.mustChangePin === 1,
-            birthday: a.birthday,
+            birthday: detailOk(a, "birthdays") ? a.birthday : "",
             showBirthday: a.showBirthday === 1,
             roundUpMode: a.roundUpMode,
             roundUpAmountCents: a.roundUpAmountCents,
@@ -2892,24 +3002,26 @@ export const Actions = {
             shirtSize: a.shirtSize,
             bottomsSize: a.bottomsSize,
             shoeSize: a.shoeSize,
-            allergies: a.allergies,
-            dietaryRestrictions: a.dietaryRestrictions,
-            accommodations: a.accommodations,
-            workSchedule: a.workSchedule,
-            extracurricularSchedule: a.extracurricularSchedule,
+            allergies: detailOk(a, "health") ? a.allergies : "",
+            dietaryRestrictions: detailOk(a, "health") ? a.dietaryRestrictions : "",
+            accommodations: detailOk(a, "health") ? a.accommodations : "",
+            workSchedule: detailOk(a, "health") ? a.workSchedule : "",
+            extracurricularSchedule: detailOk(a, "health") ? a.extracurricularSchedule : "",
             photoOptIn: a.photoOptIn === 1,
-            email: a.email,
-            phone: a.phone,
-            address: a.address,
+            email: detailOk(a, "email") ? a.email : "",
+            phone: detailOk(a, "phone") ? a.phone : "",
+            address: detailOk(a, "address") ? a.address : "",
             contactSharing: a.contactSharing,
-            naFields: parseKeyList(a.profileNa),
+            naFields: detailOk(a, "health") ? parseKeyList(a.profileNa) : [],
             inactiveDate: a.inactiveDate,
             hasCodeword: a.codewordHash !== "",
             loginLockedOut: lockedOutIds.has(a.id),
             backgroundCheck: a.backgroundCheck,
             drivingRecord: a.drivingRecord,
-            religiousAffiliation: a.religiousAffiliation,
-            holidayObservances: observanceRows
+            religiousAffiliation: detailOk(a, "health") ? a.religiousAffiliation : "",
+            holidayObservances: !detailOk(a, "health")
+              ? []
+              : observanceRows
               .filter((o) => o.adultId === a.id)
               .map((o) => ({
                 holidayKey: o.holidayKey,
@@ -2917,15 +3029,43 @@ export const Actions = {
                 observes: o.observes === 1,
               })),
           })),
-        scouts: allScouts
-          .slice()
-          .sort((x, y) => x.name.localeCompare(y.name))
-          .map((s) => toScoutOut(s)),
-        links: links.map((l) => ({ adultId: l.adultId, scoutId: l.scoutId })),
-        tasks: allTasks.map((t) => toTaskOut(t, adultName, scoutName)),
-        fees: allFees.map((f) => toFeeOut(f, adultName, scoutName)),
-        settings: await settingsMap(db),
-        testLoginEnabled: await testLoginEnabled(db),
+        scouts: !(canPeople || mySections.includes("troop"))
+          ? []
+          : allScouts
+              .slice()
+              .sort((x, y) => x.name.localeCompare(y.name))
+              .map((sc) => {
+                const out = toScoutOut(sc);
+                if (adult.isAdmin === 1) return out;
+                return {
+                  ...out,
+                  birthday: scoutBirthdayOk(sc) ? out.birthday : "",
+                  allergies: scoutHealthOk() ? out.allergies : "",
+                  dietaryRestrictions: scoutHealthOk() ? out.dietaryRestrictions : "",
+                  accommodations: scoutHealthOk() ? out.accommodations : "",
+                  extracurricularSchedule: scoutHealthOk()
+                    ? out.extracurricularSchedule
+                    : "",
+                  naFields: scoutHealthOk() ? out.naFields : [],
+                };
+              }),
+        links: !canPeople ? [] : links.map((l) => ({ adultId: l.adultId, scoutId: l.scoutId })),
+        tasks: canTasks ? allTasks.map((t) => toTaskOut(t, adultName, scoutName)) : [],
+        fees: canFees ? allFees.map((f) => toFeeOut(f, adultName, scoutName)) : [],
+        settings: canSettings
+          ? await settingsMap(db)
+          : {
+              council: "",
+              troopNumber: "",
+              troopEmail: "",
+              meeting: "",
+              meetingLocation: "",
+              estTaxRatePercent: "",
+              estShippingCents: 0,
+            },
+        testLoginEnabled: mySections.includes("troop")
+          ? await testLoginEnabled(db)
+          : false,
       };
     },
   }),
@@ -2945,7 +3085,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       const pairs: Array<[string, string]> = [
         ["troop_number", args.troopNumber],
         ["troop_email", args.troopEmail],
@@ -2972,7 +3112,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       await db
         .insert(schema.settings)
         .values({ key: "test_login_enabled", value: args.enabled ? "1" : "0" })
@@ -3006,7 +3146,7 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       if (args.adultId != null) {
         await db
           .update(schema.adults)
@@ -3046,7 +3186,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const rows = await db
         .select()
         .from(schema.adults)
@@ -3082,7 +3222,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const rows = await db.select().from(schema.adults).where(eq(schema.adults.id, args.adultId)).limit(1);
       const target = rows[0];
       if (!target) throw new Error("That adult no longer exists.");
@@ -3108,7 +3248,7 @@ export const Actions = {
       args,
     ): Promise<{ ok: true; tempCodeword: string; memberName: string }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const rows = await db.select().from(schema.adults).where(eq(schema.adults.id, args.adultId)).limit(1);
       const target = rows[0];
       if (!target) throw new Error("That member no longer exists.");
@@ -3160,7 +3300,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const rows = await db.select().from(schema.adults).orderBy(asc(schema.adults.name));
       for (const target of rows) {
         await db.insert(schema.credentialAccessLog).values({
@@ -3198,7 +3338,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const { adultName } = await nameMaps(db);
       const rows = await db
         .select()
@@ -3230,7 +3370,7 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       if (args.scoutId != null) {
         await db
           .update(schema.scouts)
@@ -3273,7 +3413,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const existing = await db.select().from(schema.adultScouts);
       const found = existing.find((l) => l.adultId === args.adultId && l.scoutId === args.scoutId);
       if (args.linked && !found) {
@@ -3301,7 +3441,7 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "fees");
       if (args.scoutId == null && args.adultId == null) {
         throw new Error("Assign the fee to a scout or an adult.");
       }
@@ -3338,7 +3478,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "fees");
       await db
         .update(schema.fees)
         .set({
@@ -3358,7 +3498,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "fees");
       await db.delete(schema.fees).where(eq(schema.fees.id, args.feeId));
       ctx.invalidateQueries();
       return { ok: true };
@@ -3376,7 +3516,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const b = args.birthday.trim();
       if (b !== "") {
         const m = /^(?:(\d{4})-)?(\d{2})-(\d{2})$/.exec(b);
@@ -4276,7 +4416,7 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "badges");
       const badgeRows = await db
         .select()
         .from(schema.badges)
@@ -4410,7 +4550,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "order");
       const rows = await db
         .select()
         .from(schema.orderItems)
@@ -5068,7 +5208,7 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "order");
       if (args.shopUrl !== "" && !/^https?:\/\//i.test(args.shopUrl)) {
         throw new Error("The shop link should be a full web address starting with https://");
       }
@@ -5119,7 +5259,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "order");
       await db.delete(schema.orderCatalog).where(eq(schema.orderCatalog.id, args.itemId));
       ctx.invalidateQueries();
       return { ok: true };
@@ -5141,7 +5281,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       const rows = await db
         .select()
         .from(schema.activityIdeas)
@@ -5169,7 +5309,7 @@ export const Actions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       const result = await db
         .insert(schema.activityIdeas)
         .values({
@@ -5308,7 +5448,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "report");
       const { allAdults, allScouts } = await nameMaps(db);
       const links = await db.select().from(schema.adultScouts);
       const allFees = await db.select().from(schema.fees);
@@ -5585,7 +5725,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const grants = await loadVisibilityGrants(db);
       return {
         grants: VISIBILITY_DETAILS.map((detail) => ({ detail, roles: grants[detail] })),
@@ -5603,7 +5743,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const value = [...new Set(args.roles)].join(",");
       await db
         .insert(schema.settings)
@@ -5785,7 +5925,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "roles");
       const rows = await db
         .select()
         .from(schema.roleSignups)
@@ -5823,7 +5963,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "roles");
       const rows = await db
         .select()
         .from(schema.roleSignups)
@@ -5893,7 +6033,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const targetRows = await db
         .select()
         .from(schema.adults)
@@ -5980,45 +6120,101 @@ export const Actions = {
   }),
 
   adminUpsertPosition: defineAction({
-    description: "Admin only: adds a new volunteer position or updates a position's name, description, and capacity (how many adults can hold it at once — 1 for single-person roles, more for shared ones).",
+    description: "Admin only (Roles section): adds a new volunteer position or updates a position's name, description, and capacity (how many adults can hold it at once — 1 for single-person roles, more for shared ones). Optionally also sets the position's ACCESS LEVELS: adminSections — which Admin sections its holders may open and use — and detailAccess — which personal detail types its holders may see (phone, email, address, birthdays, health; each one separate, saved into the same per-detail role grants the People visibility screen edits). Leaving either out leaves that access unchanged; passing an empty list clears it.",
     request: z.object({
       ...tokenArg,
       positionId: z.number().int().positive().nullable(),
       name: z.string().trim().min(1).max(120),
       description: z.string().trim().max(1000).default(""),
       capacity: z.number().int().min(1).max(50),
+      adminSections: z.array(z.string().trim().min(1).max(30)).max(11).optional(),
+      detailAccess: z.array(z.string().trim().min(1).max(30)).max(5).optional(),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "roles");
       const existing = await db.select().from(schema.positions);
       const dupe = existing.find(
         (p) => p.id !== args.positionId && p.name.trim().toLowerCase() === args.name.toLowerCase(),
       );
       if (dupe) throw new Error(`There's already a position called “${args.name}”.`);
+      const sectionsValue =
+        args.adminSections === undefined
+          ? undefined
+          : [
+              ...new Set(
+                args.adminSections.filter((key) =>
+                  (ADMIN_SECTIONS as readonly string[]).includes(key),
+                ),
+              ),
+            ].join(",");
+      let positionId: number;
       if (args.positionId != null) {
         await db
           .update(schema.positions)
-          .set({ name: args.name, description: args.description, capacity: args.capacity })
+          .set({
+            name: args.name,
+            description: args.description,
+            capacity: args.capacity,
+            ...(sectionsValue !== undefined ? { adminSections: sectionsValue } : {}),
+          })
           .where(eq(schema.positions.id, args.positionId));
-        ctx.invalidateQueries();
-        return { id: args.positionId };
+        positionId = args.positionId;
+      } else {
+        const maxSort = existing.reduce((m, p) => Math.max(m, p.sortOrder), 0);
+        const result = await db
+          .insert(schema.positions)
+          .values({
+            name: args.name,
+            description: args.description,
+            capacity: args.capacity,
+            adminSections: sectionsValue ?? "",
+            sortOrder: maxSort + 1,
+          })
+          .returning({ id: schema.positions.id });
+        const inserted = result[0];
+        if (!inserted) throw new Error("Could not save that position.");
+        positionId = inserted.id;
       }
-      const maxSort = existing.reduce((m, p) => Math.max(m, p.sortOrder), 0);
-      const result = await db
-        .insert(schema.positions)
-        .values({
-          name: args.name,
-          description: args.description,
-          capacity: args.capacity,
-          sortOrder: maxSort + 1,
-        })
-        .returning({ id: schema.positions.id });
-      const inserted = result[0];
-      if (!inserted) throw new Error("Could not save that position.");
+      // Personal-detail access lives in the per-detail role grants (the
+      // settings rows adminSetDetailVisibility edits), keyed by role
+      // name — sync this position's name into or out of each detail's
+      // grant list to match detailAccess, one detail at a time so phone,
+      // email, address, birthdays, and health stay separate choices.
+      if (args.detailAccess !== undefined) {
+        const wanted = new Set(
+          args.detailAccess.filter((d) =>
+            (VISIBILITY_DETAILS as readonly string[]).includes(d),
+          ),
+        );
+        const nameKey = args.name.trim().toLowerCase();
+        for (const detail of VISIBILITY_DETAILS) {
+          const rows = await db
+            .select()
+            .from(schema.settings)
+            .where(eq(schema.settings.key, `vis_roles_${detail}`));
+          const current = rows[0] ? parseKeyList(rows[0].value) : [];
+          const has = current.some((r) => r.trim().toLowerCase() === nameKey);
+          let next = current;
+          if (wanted.has(detail) && !has) next = [...current, args.name];
+          if (!wanted.has(detail) && has) {
+            next = current.filter((r) => r.trim().toLowerCase() !== nameKey);
+          }
+          if (next !== current) {
+            const value = next.join(",");
+            await db
+              .insert(schema.settings)
+              .values({ key: `vis_roles_${detail}`, value })
+              .onConflictDoUpdate({
+                target: schema.settings.key,
+                set: { value },
+              });
+          }
+        }
+      }
       ctx.invalidateQueries();
-      return { id: inserted.id };
+      return { id: positionId };
     },
   }),
 
@@ -6028,7 +6224,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "roles");
       const signups = await db
         .select()
         .from(schema.roleSignups)
@@ -6048,13 +6244,51 @@ export const Actions = {
     },
   }),
 
+  adminGetRoleAccess: defineAction({
+    description: "Admin only (Roles section): every position's access levels — the personal detail types its holders may see (detailAccess: phone, email, address, birthdays, health, each separate, read from the same per-detail role grants the People visibility screen edits) and the Admin sections its holders may open (adminSections). Change them by saving the position with adminUpsertPosition.",
+    request: z.object({ ...tokenArg }),
+    response: z.object({
+      positions: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          adminSections: z.array(z.string()),
+          detailAccess: z.array(z.string()),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const { db, adult } = await requireAdult(ctx, args.token);
+      await requireAdminSection(db, adult, "roles");
+      const rows = await db
+        .select()
+        .from(schema.positions)
+        .orderBy(asc(schema.positions.sortOrder), asc(schema.positions.id));
+      const grants = await loadVisibilityGrants(db);
+      return {
+        positions: rows.map((p) => ({
+          id: p.id,
+          name: p.name,
+          adminSections: parseKeyList(p.adminSections).filter((key) =>
+            (ADMIN_SECTIONS as readonly string[]).includes(key),
+          ),
+          detailAccess: VISIBILITY_DETAILS.filter((detail) =>
+            grants[detail].some(
+              (g) => g.trim().toLowerCase() === p.name.trim().toLowerCase(),
+            ),
+          ),
+        })),
+      };
+    },
+  }),
+
   deleteActivityIdea: defineAction({
     description: "Admin only: removes an activity idea from the admin's collection.",
     request: z.object({ ...tokenArg, ideaId: z.number().int().positive() }),
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       await db.delete(schema.activityIdeas).where(eq(schema.activityIdeas.id, args.ideaId));
       ctx.invalidateQueries();
       return { ok: true };
@@ -6194,7 +6428,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "report");
       const { allAdults, allScouts } = await nameMaps(db);
       const rows = await db
         .select()
@@ -6251,7 +6485,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "report");
       const items = await db
         .select()
         .from(schema.calendarItems)
@@ -6734,7 +6968,7 @@ export const Actions = {
     response: z.object({ created: z.number() }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       if (args.calendarItemId != null) {
         const items = await db
           .select()
@@ -6886,7 +7120,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       const { adultName, scoutName } = await nameMaps(db);
       const items = await db.select().from(schema.calendarItems);
       const itemById = new Map(items.map((i) => [i.id, i]));
@@ -6920,7 +7154,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "troop");
       await db
         .delete(schema.permissionSlips)
         .where(eq(schema.permissionSlips.id, args.slipId));
@@ -7126,7 +7360,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "inbox");
       const { adultName } = await nameMaps(db);
       const rows = await db
         .select()
@@ -7150,7 +7384,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "inbox");
       await db
         .delete(schema.memberMessages)
         .where(eq(schema.memberMessages.id, args.messageId));
@@ -7181,7 +7415,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const { adultName, scoutName } = await nameMaps(db);
       const rows = await db
         .select()
@@ -7223,7 +7457,7 @@ export const Actions = {
       args,
     ): Promise<{ ok: true; createdAdultId: number | null }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "people");
       const rows = await db
         .select()
         .from(schema.loginRequests)
@@ -7300,7 +7534,7 @@ export const Actions = {
     response: z.object({ receipt: receiptOut }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "order");
       const { allAdults, adultName, scoutName } = await nameMaps(db);
       const target = allAdults.find((a) => a.id === args.adultId);
       if (!target) throw new Error("That adult no longer exists.");
@@ -7438,7 +7672,7 @@ export const Actions = {
     response: z.object({ receipts: z.array(receiptOut) }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "records");
       const { adultName } = await nameMaps(db);
       const rows = await db
         .select()
@@ -7454,7 +7688,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "records");
       await db.delete(schema.receipts).where(eq(schema.receipts.id, args.receiptId));
       ctx.invalidateQueries();
       return { ok: true };
@@ -7536,7 +7770,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "report");
       const { allAdults, allScouts, adultName, scoutName } = await nameMaps(db);
       const MONTHS = [
         "January", "February", "March", "April", "May", "June",
@@ -7767,7 +8001,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "order");
       const rows = await db
         .select()
         .from(schema.orderItems)
@@ -7793,7 +8027,7 @@ export const Actions = {
     response: migrationOut,
     handler: async (ctx, args): Promise<MigrationOut> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "migration");
       return await loadMigration(db);
     },
   }),
@@ -7819,7 +8053,7 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     handler: async (ctx, args): Promise<{ ok: true }> => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "migration");
       await setMigrationStep(db, args.stepKey, args.done);
       ctx.invalidateQueries();
       return { ok: true };
@@ -7836,7 +8070,7 @@ export const Actions = {
     }),
     handler: async (ctx, args) => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "migration");
       const [
         adultRows,
         scoutRows,
@@ -8000,7 +8234,7 @@ export const Actions = {
     }),
     handler: async (ctx, args) => {
       const { db, adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      await requireAdminSection(db, adult, "migration");
       const generatedAt = new Date().toISOString();
       const schemaLines = await d1SchemaSql(db);
       const sections: string[] = [];
@@ -8064,8 +8298,8 @@ export const Actions = {
     }),
     privileged: [privileged.readSourceFiles],
     handler: async (ctx, args) => {
-      const { adult } = await requireAdult(ctx, args.token);
-      if (adult.isAdmin !== 1) throw new Error("Admins only.");
+      const { db, adult } = await requireAdult(ctx, args.token);
+      await requireAdminSection(db, adult, "migration");
       const result = await ctx.executePrivileged(privileged.readSourceFiles, {
         root: ctx.spaceDir,
         part: args.part,

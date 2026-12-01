@@ -415,6 +415,17 @@ export const positions = sqliteTable("positions", {
   // single-person roles, more for shared ones. A position is open for
   // sign-up only while its current holders are below this number.
   capacity: integer("capacity").notNull().default(1),
+  // Admin sections the holders of this position may open and use, as a
+  // comma-separated list of section keys ("tasks", "inbox", "badges",
+  // "order", "fees", "people", "roles", "report", "records", "troop",
+  // "migration"). "" = the position grants no admin-section access (the
+  // default for every position). Enforced server-side in the actions
+  // (see adminSectionsFor in actions.ts); the admin (is_admin) always
+  // has every section. Which personal details a position's holders may
+  // see is NOT stored here — that stays in the per-detail role grants
+  // (settings rows vis_roles_<detail>), edited for one role at a time
+  // from the same Roles screen.
+  adminSections: text("admin_sections").notNull().default(""),
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()

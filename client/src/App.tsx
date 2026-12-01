@@ -15,6 +15,8 @@ type Roster = ApiResponse<typeof api, "getRoster">;
 type RolePositions = ApiResponse<typeof api, "getRolePositions">;
 type RolePosition = RolePositions["positions"][number];
 type RoleSignups = ApiResponse<typeof api, "adminGetRoleSignups">;
+type RoleAccess = ApiResponse<typeof api, "adminGetRoleAccess">;
+type RoleAccessEntry = RoleAccess["positions"][number];
 type AdminReport = ApiResponse<typeof api, "getAdminReport">;
 type EventNotesData = ApiResponse<typeof api, "getEventNotes">;
 type ReceiptsData = ApiResponse<typeof api, "adminGetReceipts">;
@@ -517,7 +519,7 @@ export function App() {
             <TabButton active={tab === "roles"} onClick={() => setTab("roles")} label="Roles" />
           )}
           <TabButton active={tab === "settings"} onClick={() => setTab("settings")} label="Settings" />
-          {data.me.isAdmin ? (
+          {data.me.isAdmin || data.adminSections.length > 0 ? (
             <TabButton active={tab === "admin"} onClick={() => setTab("admin")} label="Admin" />
           ) : null}
         </nav>
@@ -548,7 +550,16 @@ export function App() {
         {tab === "settings" ? <SettingsTab token={token} data={data} /> : null}
         {tab === "roster" && !data.me.inactiveDate ? <RosterTab token={token} /> : null}
         {tab === "roles" ? <RolesTab token={token} /> : null}
-        {tab === "admin" && data.me.isAdmin ? <AdminTab token={token} /> : null}
+        {tab === "admin" && (data.me.isAdmin || data.adminSections.length > 0) ? (
+          <AdminTab
+            token={token}
+            allowedSections={
+              data.me.isAdmin
+                ? undefined
+                : (data.adminSections as AdminSectionKey[])
+            }
+          />
+        ) : null}
       </main>
     </div>
   );
@@ -9417,6 +9428,101 @@ function ReportRow(props: { label: string; value: string }) {
 // untouched. Each position's capacity — how many adults can hold it at
 // once — is set here, and a position only shows a sign-up checkbox on the
 // Roles tab while it has open spots.
+// The access a role can be given, edited per position in Admin -> Roles.
+// Personal details are listed one by one — phone, email, and mailing
+// address are separate grants, never a single "contact info" switch —
+// matching the per-detail grants enforced by the server.
+const DETAIL_ACCESS_OPTIONS: Array<{ key: string; label: string }> = [
+  { key: "phone", label: "Phone numbers" },
+  { key: "email", label: "Email addresses" },
+  { key: "address", label: "Mailing addresses" },
+  { key: "birthdays", label: "Birthdays" },
+  { key: "health", label: "Allergies, diet, accommodations & schedules" },
+];
+
+const ADMIN_SECTION_OPTIONS: Array<{ key: AdminSectionKey; label: string }> = [
+  { key: "tasks", label: "Tasks" },
+  { key: "inbox", label: "Inbox" },
+  { key: "badges", label: "Badge assignments" },
+  { key: "order", label: "Order" },
+  { key: "fees", label: "Fees" },
+  { key: "people", label: "People" },
+  { key: "roles", label: "Roles" },
+  { key: "report", label: "Report" },
+  { key: "records", label: "Records" },
+  { key: "troop", label: "Troop & ideas" },
+  { key: "migration", label: "Migration" },
+];
+
+// The two checkbox groups for one role's access levels: which personal
+// details its holders may see, and which Admin sections they may open.
+// Every box is independent and saves as soon as it's ticked.
+function RoleAccessCheckboxes(props: {
+  idPrefix: string;
+  roleName: string;
+  detailAccess: string[];
+  adminSections: string[];
+  disabled: boolean;
+  onChange: (detailAccess: string[], adminSections: string[]) => void;
+}) {
+  const toggle = (list: string[], key: string, on: boolean) =>
+    on ? [...list, key] : list.filter((x) => x !== key);
+  return (
+    <div className="mt-2 space-y-2">
+      <div>
+        <p className="text-xs font-medium text-[var(--dim)]">
+          Holders of this role can also see these personal details:
+        </p>
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5">
+          {DETAIL_ACCESS_OPTIONS.map((d) => (
+            <label key={d.key} className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={props.detailAccess.includes(d.key)}
+                disabled={props.disabled}
+                onChange={(e) =>
+                  props.onChange(
+                    toggle(props.detailAccess, d.key, e.target.checked),
+                    props.adminSections,
+                  )
+                }
+                aria-label={`Let the ${props.roleName} role see ${d.label.toLowerCase()}`}
+                className="h-4 w-4 accent-[#4a6b57]"
+              />
+              {d.label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div>
+        <p className="text-xs font-medium text-[var(--dim)]">
+          Holders of this role can open these Admin sections:
+        </p>
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5">
+          {ADMIN_SECTION_OPTIONS.map((sec) => (
+            <label key={sec.key} className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={props.adminSections.includes(sec.key)}
+                disabled={props.disabled}
+                onChange={(e) =>
+                  props.onChange(
+                    props.detailAccess,
+                    toggle(props.adminSections, sec.key, e.target.checked),
+                  )
+                }
+                aria-label={`Let the ${props.roleName} role open the ${sec.label} admin section`}
+                className="h-4 w-4 accent-[#4a6b57]"
+              />
+              {sec.label}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AdminRoles(props: { token: string }) {
   const queryClient = useQueryClient();
   const signups = useQuery({
@@ -9427,10 +9533,18 @@ function AdminRoles(props: { token: string }) {
     queryKey: ["role-positions", props.token],
     queryFn: () => api.getRolePositions({ token: props.token }),
   });
+  const roleAccess = useQuery({
+    queryKey: ["role-access", props.token],
+    queryFn: () => api.adminGetRoleAccess({ token: props.token }),
+  });
+  const accessFor = (positionId: number): RoleAccessEntry | undefined =>
+    roleAccess.data?.positions.find((p) => p.id === positionId);
   const [error, setError] = useState("");
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newCapacity, setNewCapacity] = useState(1);
+  const [newDetailAccess, setNewDetailAccess] = useState<string[]>([]);
+  const [newAdminSections, setNewAdminSections] = useState<string[]>([]);
   const resolve = useMutation({
     mutationFn: async (args: { signupId: number; approve: boolean }) =>
       await api.adminResolveRoleSignup({ token: props.token, ...args }),
@@ -9446,11 +9560,15 @@ function AdminRoles(props: { token: string }) {
       name: string;
       description: string;
       capacity: number;
+      adminSections?: string[];
+      detailAccess?: string[];
     }) => await api.adminUpsertPosition({ token: props.token, ...args }),
     onSuccess: () => {
       setNewName("");
       setNewDescription("");
       setNewCapacity(1);
+      setNewDetailAccess([]);
+      setNewAdminSections([]);
       setError("");
       queryClient.invalidateQueries();
     },
@@ -9556,6 +9674,13 @@ function AdminRoles(props: { token: string }) {
           position only offers a sign-up checkbox on the Roles tab while its holders are
           below the capacity. Edit a field and it saves when you leave it.
         </p>
+        <p className="py-1 text-sm text-[var(--dim)]">
+          Each position can also carry access levels: personal details its holders may
+          see (phone, email, and mailing address are separate ticks — tick only the ones
+          the role needs) and Admin sections its holders may open. Access applies to
+          everyone holding the role and is enforced by the site, not just hidden. The
+          admin always has full access either way.
+        </p>
         {positions.isPending ? (
           <p className="py-2 text-sm text-[var(--dim)]">Loading positions…</p>
         ) : positions.isError || !posData ? (
@@ -9568,8 +9693,27 @@ function AdminRoles(props: { token: string }) {
               <AdminPositionRow
                 key={p.id}
                 position={p}
+                access={accessFor(p.id)}
+                accessDisabled={upsertPosition.isPending || roleAccess.isPending}
                 onSave={(name, description, capacity) =>
-                  upsertPosition.mutate({ positionId: p.id, name, description, capacity })
+                  upsertPosition.mutate({
+                    positionId: p.id,
+                    name,
+                    description,
+                    capacity,
+                    adminSections: accessFor(p.id)?.adminSections,
+                    detailAccess: accessFor(p.id)?.detailAccess,
+                  })
+                }
+                onSaveAccess={(detailAccess, adminSections) =>
+                  upsertPosition.mutate({
+                    positionId: p.id,
+                    name: p.name,
+                    description: p.description,
+                    capacity: p.capacity,
+                    adminSections,
+                    detailAccess,
+                  })
                 }
                 onDelete={() => deletePosition.mutate(p.id)}
               />
@@ -9589,6 +9733,8 @@ function AdminRoles(props: { token: string }) {
               name: newName.trim(),
               description: newDescription.trim(),
               capacity: newCapacity,
+              adminSections: newAdminSections,
+              detailAccess: newDetailAccess,
             });
           }}
         >
@@ -9632,6 +9778,17 @@ function AdminRoles(props: { token: string }) {
               className={`${inputCls} mt-1`}
             />
           </div>
+          <RoleAccessCheckboxes
+            idPrefix="new-position"
+            roleName={newName.trim() || "new position"}
+            detailAccess={newDetailAccess}
+            adminSections={newAdminSections}
+            disabled={upsertPosition.isPending}
+            onChange={(detailAccess, adminSections) => {
+              setNewDetailAccess(detailAccess);
+              setNewAdminSections(adminSections);
+            }}
+          />
           <button
             type="submit"
             disabled={upsertPosition.isPending}
@@ -9647,7 +9804,10 @@ function AdminRoles(props: { token: string }) {
 
 function AdminPositionRow(props: {
   position: RolePosition;
+  access?: RoleAccessEntry;
+  accessDisabled: boolean;
   onSave: (name: string, description: string, capacity: number) => void;
+  onSaveAccess: (detailAccess: string[], adminSections: string[]) => void;
   onDelete: () => void;
 }) {
   const p = props.position;
@@ -9713,6 +9873,16 @@ function AdminPositionRow(props: {
         {" · "}
         {p.spotsLeft > 0 ? `${p.spotsLeft} spot${p.spotsLeft === 1 ? "" : "s"} open` : "Full"}
       </p>
+      {props.access ? (
+        <RoleAccessCheckboxes
+          idPrefix={`position-${p.id}`}
+          roleName={p.name}
+          detailAccess={props.access.detailAccess}
+          adminSections={props.access.adminSections}
+          disabled={props.accessDisabled}
+          onChange={props.onSaveAccess}
+        />
+      ) : null}
       <button
         type="button"
         onClick={props.onDelete}
@@ -11523,7 +11693,7 @@ function AdminMigration(props: { token: string }) {
   );
 }
 
-function AdminTab(props: { token: string }) {
+function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] }) {
   const admin = useQuery({
     queryKey: ["admin-data", props.token],
     queryFn: () => api.getAdminData({ token: props.token }),
@@ -11540,7 +11710,9 @@ function AdminTab(props: { token: string }) {
     queryKey: ["member-messages", props.token],
     queryFn: () => api.adminGetMemberMessages({ token: props.token }),
   });
-  const [section, setSection] = useState<AdminSectionKey>("tasks");
+  const [section, setSection] = useState<AdminSectionKey>(
+    props.allowedSections?.[0] ?? "tasks",
+  );
   if (admin.isPending) return <p className="py-6 text-sm text-[var(--dim)]">Loading admin…</p>;
   if (admin.isError || !admin.data) {
     return <p className="py-6 text-sm text-[var(--danger)]">Admin data couldn't load — try again in a moment.</p>;
@@ -11574,7 +11746,7 @@ function AdminTab(props: { token: string }) {
       ),
     ].sort((x, y) => x.localeCompare(y)),
   };
-  const sections: Array<{ key: AdminSectionKey; label: string }> = [
+  const allSections: Array<{ key: AdminSectionKey; label: string }> = [
     { key: "tasks", label: openTasks > 0 ? `Tasks (${openTasks} open)` : "Tasks" },
     { key: "inbox", label: inboxCount > 0 ? `Inbox (${inboxCount})` : "Inbox" },
     { key: "badges", label: "Badge assignments" },
@@ -11587,6 +11759,11 @@ function AdminTab(props: { token: string }) {
     { key: "troop", label: "Troop & ideas" },
     { key: "migration", label: "Migration" },
   ];
+  // The admin sees every section; a role holder sees only the sections
+  // one of their roles grants (enforced server-side as well).
+  const sections = props.allowedSections
+    ? allSections.filter((s) => props.allowedSections!.includes(s.key))
+    : allSections;
   return (
     <div>
       <p className="text-sm text-[var(--dim)]">
