@@ -8653,20 +8653,27 @@ function RolesTab(props: { token: string }) {
       return next;
     });
   };
+  const available = data.positions.filter((p) => p.spotsLeft > 0);
+  const filled = data.positions.filter((p) => p.spotsLeft <= 0);
   return (
     <div>
-      <Section title="Troop positions — sign up to help">
+      <Section title="Available positions — sign up to help">
         <p className="py-1 text-sm text-[var(--dim)]">
-          These are the troop's volunteer positions, who holds each one now, and how many
-          people each one can have. Check the box next to an open position you'd like to take
-          on, then send your sign-up. Signing up doesn't change your role or access right
-          away — it sends the admin a task, and the role only changes if the admin approves it.
+          These are the positions with open spots right now. Check the box next to one
+          you'd like to take on, then send your sign-up. Signing up doesn't change your
+          role or access right away — it sends the admin a task, and the role only changes
+          if the admin approves it. Filled positions are in the directory below, so
+          everyone can see who's doing what.
         </p>
-        {data.positions.length === 0 ? (
-          <p className="py-2 text-sm text-[var(--dim)]">No positions are listed yet.</p>
+        {available.length === 0 ? (
+          <p className="py-2 text-sm text-[var(--dim)]">
+            {data.positions.length === 0
+              ? "No positions are listed yet."
+              : "Every position is filled right now — the directory below shows who holds each one."}
+          </p>
         ) : (
           <ul className="divide-y divide-[var(--border)]">
-            {data.positions.map((p) => (
+            {available.map((p) => (
               <PositionRow
                 key={p.id}
                 position={p}
@@ -8699,6 +8706,29 @@ function RolesTab(props: { token: string }) {
             : `Send sign-up for ${selected.size} position${selected.size === 1 ? "" : "s"}`}
         </button>
       </Section>
+      {filled.length > 0 ? (
+        <Section title="Filled positions — who's doing what">
+          <ul className="divide-y divide-[var(--border)]">
+            {filled.flatMap((p) =>
+              p.assignees.length > 0
+                ? p.assignees.map((a) => (
+                    <li key={`${p.id}-${a.id}`} className="py-2 text-sm">
+                      <span className="font-medium">{p.name}</span>
+                      {" — "}
+                      {a.name}
+                    </li>
+                  ))
+                : [
+                    <li key={p.id} className="py-2 text-sm">
+                      <span className="font-medium">{p.name}</span>
+                      {" — "}
+                      <span className="text-[var(--dim)]">no holder recorded</span>
+                    </li>,
+                  ],
+            )}
+          </ul>
+        </Section>
+      ) : null}
     </div>
   );
 }
