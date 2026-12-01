@@ -6,6 +6,7 @@
     "outDir": "./dist",
     "rootDir": ".",
     "tsBuildInfoFile": "./.tsbuildinfo.server",
+    "baseUrl": ".",
     "paths": {
       "@space/privileged": ["./.generated/privileged.contract"]
     }
