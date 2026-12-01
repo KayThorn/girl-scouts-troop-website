@@ -11739,6 +11739,12 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
     queryKey: ["member-messages", props.token],
     queryFn: () => api.adminGetMemberMessages({ token: props.token }),
   });
+  const [peopleFocus, setPeopleFocus] = useState<
+    | { type: "family"; kind: "adult" | "scout"; id: number }
+    | { type: "adult"; id: number }
+    | { type: "scout"; id: number }
+    | null
+  >(null);
   const [section, setSection] = useState<AdminSectionKey>(
     props.allowedSections?.[0] ?? "tasks",
   );
@@ -11805,7 +11811,10 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
             key={s.key}
             type="button"
             aria-pressed={section === s.key}
-            onClick={() => setSection(s.key)}
+            onClick={() => {
+              setSection(s.key);
+              setPeopleFocus(null);
+            }}
             className={`rounded-full px-4 py-2 text-sm ${
               section === s.key
                 ? "bg-[var(--accent)] text-white"
@@ -11843,15 +11852,50 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
       {section === "fees" ? <AdminFees token={props.token} data={data} /> : null}
 
       {section === "people" ? (
-        <>
-          <AdminFamilies token={props.token} data={data} />
-          <AdminAdults token={props.token} data={data} />
-          <AdminCredentials token={props.token} />
-          <AdminScoutSettings token={props.token} data={data} />
-          <AdminLoginRequests token={props.token} />
-          <AdminBirthdays token={props.token} data={data} />
-          <AdminVisibility token={props.token} data={data} />
-        </>
+        peopleFocus?.type === "family" ? (
+          <AdminFamilies
+            token={props.token}
+            data={data}
+            focusAnchor={{ kind: peopleFocus.kind, id: peopleFocus.id }}
+            onBack={() => setPeopleFocus(null)}
+          />
+        ) : peopleFocus?.type === "adult" ? (
+          <AdminAdults
+            token={props.token}
+            data={data}
+            focusAdultId={peopleFocus.id}
+            onBack={() => setPeopleFocus(null)}
+          />
+        ) : peopleFocus?.type === "scout" ? (
+          <AdminScoutSettings
+            token={props.token}
+            data={data}
+            focusScoutId={peopleFocus.id}
+            onBack={() => setPeopleFocus(null)}
+          />
+        ) : (
+          <>
+            <AdminFamilies
+              token={props.token}
+              data={data}
+              onOpenFamily={(kind, id) => setPeopleFocus({ type: "family", kind, id })}
+            />
+            <AdminAdults
+              token={props.token}
+              data={data}
+              onOpenAdult={(id) => setPeopleFocus({ type: "adult", id })}
+            />
+            <AdminCredentials token={props.token} />
+            <AdminScoutSettings
+              token={props.token}
+              data={data}
+              onOpenScout={(id) => setPeopleFocus({ type: "scout", id })}
+            />
+            <AdminLoginRequests token={props.token} />
+            <AdminBirthdays token={props.token} data={data} />
+            <AdminVisibility token={props.token} data={data} />
+          </>
+        )
       ) : null}
 
       {section === "roles" ? <AdminRoles token={props.token} /> : null}
@@ -12624,7 +12668,13 @@ function AdminFees(props: { token: string; data: AdminData }) {
 
 
 
-function AdminScoutSettings(props: { token: string; data: AdminData }) {
+function AdminScoutSettings(props: {
+  token: string;
+  data: AdminData;
+  focusScoutId?: number;
+  onBack?: () => void;
+  onOpenScout?: (id: number) => void;
+}) {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [newName, setNewName] = useState("");
@@ -12660,20 +12710,33 @@ function AdminScoutSettings(props: { token: string; data: AdminData }) {
   const inputCls =
     "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
   const scout =
-    props.data.scouts.find((sc) => sc.id === selectedId) ?? props.data.scouts[0];
+    props.data.scouts.find((sc) => sc.id === (props.focusScoutId ?? selectedId)) ??
+    props.data.scouts[0];
   return (
     <Section title="Scout settings — everything in one place">
+      {props.onBack ? (
+        <button
+          type="button"
+          onClick={props.onBack}
+          className="text-sm text-[var(--accent)] underline"
+        >
+          ← Back
+        </button>
+      ) : null}
       <p className="py-1 text-sm text-[var(--dim)]">
         Each scout's settings live together here — level and sizes, family links,
         emergency contacts and pickup lists, and birthday — instead of being spread
         across separate sections with the scouts repeated in each. Pick a scout:
       </p>
+{props.focusScoutId == null ? (
       <div className="mt-1 flex flex-wrap gap-1.5">
         {props.data.scouts.map((sc) => (
           <button
             key={sc.id}
             type="button"
-            onClick={() => setSelectedId(sc.id)}
+            onClick={() =>
+              props.onOpenScout ? props.onOpenScout(sc.id) : setSelectedId(sc.id)
+            }
             className={`rounded-full border px-3 py-1.5 text-sm ${
               scout && sc.id === scout.id
                 ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium"
@@ -12684,6 +12747,7 @@ function AdminScoutSettings(props: { token: string; data: AdminData }) {
           </button>
         ))}
       </div>
+) : null}
       {scout ? (
         <div key={scout.id} className="mt-3 border-t border-[var(--border)] pt-3">
           <p className="text-base font-medium">
@@ -12766,6 +12830,7 @@ function AdminScoutSettings(props: { token: string; data: AdminData }) {
           </ul>
         </div>
       ) : null}
+      {props.focusScoutId == null ? (
       <form
         className="mt-4 border-t border-[var(--border)] pt-3"
         onSubmit={(e) => {
@@ -12870,12 +12935,21 @@ function AdminScoutSettings(props: { token: string; data: AdminData }) {
           Add scout
         </button>
       </form>
+      ) : null}
     </Section>
   );
 }
 
-function AdminFamilies(props: { token: string; data: AdminData }) {
-  const [anchor, setAnchor] = useState<{ kind: "adult" | "scout"; id: number } | null>(null);
+function AdminFamilies(props: {
+  token: string;
+  data: AdminData;
+  focusAnchor?: { kind: "adult" | "scout"; id: number };
+  onBack?: () => void;
+  onOpenFamily?: (kind: "adult" | "scout", id: number) => void;
+}) {
+  const [anchor, setAnchor] = useState<{ kind: "adult" | "scout"; id: number } | null>(
+    () => props.focusAnchor ?? null,
+  );
   const adults = props.data.adults;
   const scouts = props.data.scouts;
   const links = props.data.links;
@@ -12923,10 +12997,10 @@ function AdminFamilies(props: { token: string; data: AdminData }) {
         <>
           <button
             type="button"
-            onClick={() => setAnchor(null)}
+            onClick={() => (props.onBack ? props.onBack() : setAnchor(null))}
             className="text-sm text-[var(--accent)] underline"
           >
-            ← Back to the lists
+            {props.onBack ? "← Back" : "← Back to the lists"}
           </button>
           <h3 className="mt-2 text-base font-medium">Family of {anchorName}</h3>
           {familyAdults.length + familyScouts.length <= 1 ? (
@@ -13020,7 +13094,11 @@ function AdminFamilies(props: { token: string; data: AdminData }) {
                   <li key={a.id}>
                     <button
                       type="button"
-                      onClick={() => setAnchor({ kind: "adult", id: a.id })}
+                      onClick={() =>
+                        props.onOpenFamily
+                          ? props.onOpenFamily("adult", a.id)
+                          : setAnchor({ kind: "adult", id: a.id })
+                      }
                       className={rowBtn}
                     >
                       <span>
@@ -13042,7 +13120,11 @@ function AdminFamilies(props: { token: string; data: AdminData }) {
                   <li key={sc.id}>
                     <button
                       type="button"
-                      onClick={() => setAnchor({ kind: "scout", id: sc.id })}
+                      onClick={() =>
+                        props.onOpenFamily
+                          ? props.onOpenFamily("scout", sc.id)
+                          : setAnchor({ kind: "scout", id: sc.id })
+                      }
                       className={rowBtn}
                     >
                       <span>
@@ -13062,7 +13144,13 @@ function AdminFamilies(props: { token: string; data: AdminData }) {
   );
 }
 
-function AdminAdults(props: { token: string; data: AdminData }) {
+function AdminAdults(props: {
+  token: string;
+  data: AdminData;
+  focusAdultId?: number;
+  onBack?: () => void;
+  onOpenAdult?: (id: number) => void;
+}) {
   const queryClient = useQueryClient();
   const positions = useQuery({
     queryKey: ["role-positions", props.token],
@@ -13152,6 +13240,15 @@ function AdminAdults(props: { token: string; data: AdminData }) {
     "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
   return (
     <Section title="Adults — logins & roles">
+      {props.onBack ? (
+        <button
+          type="button"
+          onClick={props.onBack}
+          className="text-sm text-[var(--accent)] underline"
+        >
+          ← Back
+        </button>
+      ) : null}
       <p className="py-1 text-sm text-[var(--dim)]">
         Edit a name and it saves as you finish the field. Roles are assigned by ticking positions from the troop list under each member — they can't be typed in. “Reset PIN” sets the temporary
         PIN to whatever is in the box beside the button — you choose the temporary PIN (it starts
@@ -13167,7 +13264,10 @@ function AdminAdults(props: { token: string; data: AdminData }) {
         about other families; “Reactivate” restores their full access.
       </p>
       <ul className="divide-y divide-[var(--border)]">
-        {props.data.adults.map((a) => (
+        {(props.focusAdultId != null
+          ? props.data.adults.filter((x) => x.id === props.focusAdultId)
+          : props.data.adults
+        ).map((a) => (
           <AdultRow
             key={a.id}
             token={props.token}
@@ -13177,6 +13277,9 @@ function AdminAdults(props: { token: string; data: AdminData }) {
             }
             onResetPin={(tempPin) => resetPin.mutate({ adultId: a.id, tempPin })}
             resetFeedback={resetFeedback && resetFeedback.id === a.id ? resetFeedback : undefined}
+            onOpenAlone={
+              props.onOpenAdult ? () => props.onOpenAdult!(a.id) : undefined
+            }
             onIssueTempCode={() => issueTempCode.mutate(a.id)}
             tempCode={tempCodes[a.id]}
             onSetInactive={(inactive) => setInactive.mutate({ adultId: a.id, inactive })}
@@ -13187,6 +13290,7 @@ function AdminAdults(props: { token: string; data: AdminData }) {
           />
         ))}
       </ul>
+      {props.focusAdultId == null ? (
       <form
         className="mt-3 border-t border-[var(--border)] pt-3"
         onSubmit={(e) => {
@@ -13271,6 +13375,7 @@ function AdminAdults(props: { token: string; data: AdminData }) {
           Add member
         </button>
       </form>
+      ) : null}
     </Section>
   );
 }
@@ -13281,6 +13386,7 @@ function AdultRow(props: {
   onSave: (name: string, role: string, isAdmin: boolean) => void;
   onResetPin: (tempPin: string) => void;
   resetFeedback?: { status: "saving" | "saved" | "error"; message?: string };
+  onOpenAlone?: () => void;
   onIssueTempCode: () => void;
   tempCode?: string;
   onSetInactive: (inactive: boolean) => void;
@@ -13301,6 +13407,17 @@ function AdultRow(props: {
     "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
   return (
     <li className="py-3">
+      {props.onOpenAlone ? (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={props.onOpenAlone}
+            className="text-xs text-[var(--accent)] underline"
+          >
+            Open alone →
+          </button>
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div>
           <label htmlFor={`adult-name-${a.id}`} className="block text-xs font-medium text-[var(--dim)]">
