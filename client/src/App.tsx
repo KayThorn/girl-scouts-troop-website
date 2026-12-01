@@ -11851,6 +11851,7 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
 
       {section === "people" ? (
         <>
+          <AdminFamilies token={props.token} data={data} />
           <AdminAdults token={props.token} data={data} />
           <AdminCredentials token={props.token} />
           <AdminScouts token={props.token} data={data} />
@@ -12680,6 +12681,195 @@ function AdminFees(props: { token: string; data: AdminData }) {
           {addFee.isPending ? "Adding…" : "Assign fee"}
         </button>
       </form>
+    </Section>
+  );
+}
+
+
+function AdminFamilies(props: { token: string; data: AdminData }) {
+  const [anchor, setAnchor] = useState<{ kind: "adult" | "scout"; id: number } | null>(null);
+  const adults = props.data.adults;
+  const scouts = props.data.scouts;
+  const links = props.data.links;
+  const adultById = new Map(adults.map((a) => [a.id, a]));
+  const scoutById = new Map(scouts.map((sc) => [sc.id, sc]));
+  const scoutIdsFor = (adultId: number) =>
+    links.filter((l) => l.adultId === adultId).map((l) => l.scoutId);
+  const adultIdsFor = (scoutId: number) =>
+    links.filter((l) => l.scoutId === scoutId).map((l) => l.adultId);
+
+  // The family around the person picked: the adults and scouts linked to
+  // them, plus everyone those people link to — the other adults on the
+  // same scouts, and sibling scouts who share an adult.
+  const aIds = new Set<number>();
+  const sIds = new Set<number>();
+  if (anchor) {
+    if (anchor.kind === "adult") {
+      aIds.add(anchor.id);
+      for (const sid of scoutIdsFor(anchor.id)) sIds.add(sid);
+    } else {
+      sIds.add(anchor.id);
+      for (const aid of adultIdsFor(anchor.id)) aIds.add(aid);
+    }
+    for (const sid of [...sIds]) for (const aid of adultIdsFor(sid)) aIds.add(aid);
+    for (const aid of [...aIds]) for (const sid of scoutIdsFor(aid)) sIds.add(sid);
+  }
+  const byName = (x: string, y: string) => x.localeCompare(y);
+  const familyAdults = [...aIds]
+    .map((id) => adultById.get(id))
+    .filter((a): a is AdminData["adults"][number] => !!a)
+    .sort((x, y) => byName(x.name, y.name));
+  const familyScouts = [...sIds]
+    .map((id) => scoutById.get(id))
+    .filter((sc): sc is AdminData["scouts"][number] => !!sc)
+    .sort((x, y) => byName(x.name, y.name));
+  const anchorAdult = anchor?.kind === "adult" ? adultById.get(anchor.id) : undefined;
+  const anchorScout = anchor?.kind === "scout" ? scoutById.get(anchor.id) : undefined;
+  const anchorName = anchorAdult?.name ?? anchorScout?.name ?? "";
+  const rowBtn =
+    "flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-left hover:bg-[var(--surface-alt)]";
+
+  return (
+    <Section title="Adults, scouts & families">
+      {anchor ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setAnchor(null)}
+            className="text-sm text-[var(--accent)] underline"
+          >
+            ← Back to the lists
+          </button>
+          <h3 className="mt-2 text-base font-medium">Family of {anchorName}</h3>
+          {familyAdults.length + familyScouts.length <= 1 ? (
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              No family links for {anchorName} yet — connect them in the adult ↔ scout
+              links section below and their family will show here.
+            </p>
+          ) : null}
+          {familyAdults.length > 0 ? (
+            <>
+              <p className="mt-3 text-sm font-medium">Adults</p>
+              <ul className="mt-1 flex flex-col gap-2">
+                {familyAdults.map((a) => (
+                  <li
+                    key={a.id}
+                    className="rounded-lg border border-[var(--border)] px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAnchor({ kind: "adult", id: a.id })}
+                      className="font-medium text-[var(--accent)] underline"
+                    >
+                      {a.name}
+                    </button>
+                    {anchor.kind === "adult" && anchor.id === a.id ? (
+                      <span className="ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-medium">
+                        viewing
+                      </span>
+                    ) : null}
+                    <p className="mt-0.5 text-sm text-[var(--dim)]">
+                      {[a.role, a.isAdmin ? "Site admin" : ""].filter(Boolean).join(" · ") ||
+                        "Troop adult"}
+                    </p>
+                    {a.email || a.phone ? (
+                      <p className="text-sm text-[var(--dim)]">
+                        {[a.email, a.phone].filter(Boolean).join(" · ")}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {familyScouts.length > 0 ? (
+            <>
+              <p className="mt-3 text-sm font-medium">Scouts</p>
+              <ul className="mt-1 flex flex-col gap-2">
+                {familyScouts.map((sc) => (
+                  <li
+                    key={sc.id}
+                    className="rounded-lg border border-[var(--border)] px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAnchor({ kind: "scout", id: sc.id })}
+                      className="font-medium text-[var(--accent)] underline"
+                    >
+                      {sc.name}
+                    </button>
+                    {anchor.kind === "scout" && anchor.id === sc.id ? (
+                      <span className="ml-2 rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-medium">
+                        viewing
+                      </span>
+                    ) : null}
+                    <p className="mt-0.5 text-sm text-[var(--dim)]">
+                      {[
+                        sc.level,
+                        sc.shirtSize ? `Shirt ${sc.shirtSize}` : "",
+                        sc.birthday ? `Birthday ${formatDate(sc.birthday)}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <p className="py-1 text-sm text-[var(--dim)]">
+            Adults and scouts in their own lists. Pick anyone to see their whole family —
+            every adult and scout linked to them.
+          </p>
+          <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <p className="text-sm font-medium">Adults ({adults.length})</p>
+              <ul className="mt-1 flex flex-col gap-1.5">
+                {adults.map((a) => (
+                  <li key={a.id}>
+                    <button
+                      type="button"
+                      onClick={() => setAnchor({ kind: "adult", id: a.id })}
+                      className={rowBtn}
+                    >
+                      <span>
+                        {a.name}
+                        {a.role ? (
+                          <span className="text-[var(--dim)]"> · {a.role}</span>
+                        ) : null}
+                      </span>
+                      <span className="text-xs text-[var(--dim)]">Family →</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <p className="text-sm font-medium">Scouts ({scouts.length})</p>
+              <ul className="mt-1 flex flex-col gap-1.5">
+                {scouts.map((sc) => (
+                  <li key={sc.id}>
+                    <button
+                      type="button"
+                      onClick={() => setAnchor({ kind: "scout", id: sc.id })}
+                      className={rowBtn}
+                    >
+                      <span>
+                        {sc.name}
+                        <span className="text-[var(--dim)]"> · {sc.level}</span>
+                      </span>
+                      <span className="text-xs text-[var(--dim)]">Family →</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </>
+      )}
     </Section>
   );
 }
