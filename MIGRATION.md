@@ -27,27 +27,31 @@ already excludes all of these. Troop data lives in the database, not the
 repo, and moves only through the data export from Admin → Migration.
 
 ## Getting the code into the repo
-The repo package is four small files plus the site code itself. All four
-package files download from Admin → Migration on the current site:
-README.md, .gitignore, wrangler.toml, and this MIGRATION.md.
-The site code that goes in with them: the client/, server/, and drizzle/
-folders, plus package.json, bun.lock, tsconfig.base.json, and bunfig.toml.
-Two swaps: the repo's package.json is the one from the “Backend port”
-section (it points the SDK dependency at the port's standalone shim),
-and the worker/ folder (Worker entry point + space-sdk shim) goes in
-too — see “The backend port” below.
-
-One download instead of fetching the files one by one: the “Files to
-transfer” section on Admin → Migration builds a single .zip holding
-every file this page generates, nested under a files/ folder in the
-same layout the repo uses — a file's place under files/ is its place
-in the repo. Unzip it and put the whole files folder in Drive to keep
-everything together; then move each file from its files/ folder to
-the same place in the repo. The zip's wrangler.toml is the backend
+Everything goes in from one download: the “Files to transfer” section
+on Admin → Migration builds a single .zip holding every file the move
+needs, nested under a files/ folder in the same layout the repo uses —
+a file's place under files/ is its place in the repo. That includes
+the site code itself: files/client/, files/server/, and files/drizzle/
+hold the site's real source files (the whole front end in client/src/,
+the actions and schema in server/src/, every database migration in
+drizzle/ with its meta/_journal.json, and the build/config files each
+folder needs), read from the site at the moment of the download, plus
+the repo config files (tsconfig.base.json, bunfig.toml, bun.lock) at
+the top of files/. server/.generated/ holds the one generated file
+the server code imports; it goes in as-is. Unzip the download and put
+the whole files folder in Drive to keep everything together; then move
+each file from its files/ folder to the same place in the repo.
+Two swaps are already made inside the zip: the package.json at the top
+of files/ is the repo version from the “Backend port” section (it
+points the SDK dependency at the port's standalone shim), and the
+worker/ folder (Worker entry point + space-sdk shim) is in there too
+— see “The backend port” below. The zip's wrangler.toml is the backend
 version with the D1 database_id already filled in (the database is
 created), its worker/space-sdk/package.json is already named
 package.json, and the two data files sit in a private subfolder that
-never goes in the repo.
+never goes in the repo. The four package files (README.md, .gitignore,
+wrangler.toml, and this MIGRATION.md) also download one by one from
+Admin → Migration if you ever need just one of them.
 Never upload: app.db or any .db file (that is the troop database), .env
 files, node_modules/, audits/, or .harness/ — the .gitignore blocks them,
 but with the website upload route nothing is filtered, so leave them out
@@ -94,12 +98,15 @@ Setting it up, from a terminal in the repo folder:
 3. The R2 bucket is already created too — girl-scouts-troop-website,
    the same name as the database — and wrangler.toml already carries
    its bucket_name. Nothing to create.
-4. npx wrangler d1 migrations apply girl-scouts-troop-website --remote
-   (creates the tables from the drizzle/ migrations already in the repo)
-5. npx wrangler d1 execute girl-scouts-troop-website --remote --file=./d1-import.sql
-   (loads the troop's records; download the import file from
-   Admin → Migration and keep it OUT of the repo — it holds member
-   records, though never any login credentials)
+4. npx wrangler d1 execute girl-scouts-troop-website --remote --file=private-keep-out-of-the-repo/d1-import.sql
+   (loads the troop's records — the import file creates the database
+   tables itself first if they aren't there yet, so this one command
+   is enough on a brand-new database; the file sits in the private
+   folder of the transfer bundle and stays OUT of the repo — it holds
+   member records, though never any login credentials. Running
+   `npx wrangler d1 migrations apply girl-scouts-troop-website
+   --remote` first also works; the import then just finds the tables
+   ready.)
 
 ## Steps
 1. Download the troop data export (Admin → Migration) and keep it somewhere
@@ -109,8 +116,8 @@ Setting it up, from a terminal in the repo folder:
 3. In Cloudflare, set the build settings above and retry the deployment.
 4. Put the backend port in the repo (worker/worker.ts, the space-sdk
    shim, the repo package.json, and the backend wrangler.toml) — the
-   D1 database and R2 bucket are already created — apply the migrations, and load the
-   data import file — see “The backend port” above. Then check logins
+   D1 database and R2 bucket are already created — load the
+   data import file (it creates the tables itself) — see “The backend port” above. Then check logins
    at the new address and tick the “Backend port landed” step.
 5. Issue members fresh logins on the new host — PINs and codewords do not
    transfer, by design.

@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+.bun-cache/
+client/dist/
+client/dist-cvm/
+server/dist/
+.space-build/
+.space-build-cvm/
+
+# Database — troop data NEVER goes in the repo
+app.db
+app.db-shm
+app.db-wal
+*.db
+*.db-shm
+*.db-wal
+
+# Local config and secrets — keys belong in Cloudflare's
+# environment variables, never in files
+.env
+.env.*
+!.env.example
+*.local
+
+# Runtime / audit artifacts
+audits/
+.harness/
+
+# OS / editor noise
+.DS_Store
+*.log
+private-keep-out-of-the-repo/

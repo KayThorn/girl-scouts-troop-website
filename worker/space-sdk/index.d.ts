@@ -96,7 +96,10 @@ export interface Ctx {
     ): Promise<unknown>;
   };
   invalidateQueries(invalidation?: unknown): void;
-  executePrivileged(contract: unknown, args: unknown): Promise<unknown>;
+  executePrivileged<C extends PrivilegedContract>(
+    contract: C,
+    args: z.infer<C["request"]>,
+  ): Promise<z.infer<C["response"]>>;
 }
 
 export declare const ACTION_BRAND: "@hatch/space-sdk/action/v1";
@@ -127,3 +130,77 @@ export declare function defineAction<
 export declare function isAction(value: unknown): boolean;
 
 export type ActionsModule = Record<string, ActionDefinition>;
+
+export declare const PRIVILEGED_CONTRACT_BRAND: "@hatch/space-sdk/privileged-contract/v1";
+
+export interface PrivilegedContract<
+  Name extends string = string,
+  Req extends z.ZodType = z.ZodType,
+  Res extends z.ZodType = z.ZodType,
+> {
+  readonly __brand: typeof PRIVILEGED_CONTRACT_BRAND;
+  readonly name: Name;
+  readonly request: Req;
+  readonly response: Res;
+  readonly capabilities?: readonly string[];
+  readonly timeoutMs?: number;
+}
+
+export type PrivilegedContractSpec<
+  Req extends z.ZodType = z.ZodType,
+  Res extends z.ZodType = z.ZodType,
+> = {
+  readonly request: Req;
+  readonly response: Res;
+  readonly capabilities?: readonly string[];
+  readonly timeoutMs?: number;
+};
+
+export type PrivilegedContractsFor<
+  Specs extends Record<string, PrivilegedContractSpec>,
+> = {
+  readonly [Name in keyof Specs & string]: PrivilegedContract<
+    Name,
+    Specs[Name]["request"],
+    Specs[Name]["response"]
+  >;
+};
+
+export declare function definePrivilegedContracts<
+  const Specs extends Record<string, PrivilegedContractSpec>,
+>(specs: Specs): PrivilegedContractsFor<Specs>;
+
+export type PrivilegedHandler<C extends PrivilegedContract = PrivilegedContract> = (
+  args: z.infer<C["request"]>,
+) => Promise<z.infer<C["response"]>> | z.infer<C["response"]>;
+
+export type PrivilegedHandlersFor<
+  Contracts extends Record<string, PrivilegedContract>,
+> = {
+  readonly [Name in keyof Contracts]?: PrivilegedHandler<Contracts[Name]>;
+};
+
+export interface PrivilegedHandlerEntry<
+  C extends PrivilegedContract = PrivilegedContract,
+> {
+  readonly contract: C;
+  readonly handler: PrivilegedHandler<C>;
+}
+
+export declare const PRIVILEGED_HANDLERS_FORMAT: "hatch-space-privileged-handlers-v1";
+
+export interface PrivilegedHandlers {
+  readonly format: typeof PRIVILEGED_HANDLERS_FORMAT;
+  readonly entries: readonly PrivilegedHandlerEntry[];
+}
+
+export declare function definePrivilegedHandlers<
+  const Contracts extends Record<string, PrivilegedContract>,
+>(
+  contracts: Contracts,
+  handlers: PrivilegedHandlersFor<Contracts>,
+): PrivilegedHandlers;
+
+export declare function isPrivilegedContract(value: unknown): value is PrivilegedContract;
+
+export declare function isPrivilegedHandlers(value: unknown): value is PrivilegedHandlers;

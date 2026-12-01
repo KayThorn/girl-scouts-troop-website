@@ -12,22 +12,28 @@ sits in here.
 What is in here:
 - START-HERE.txt — this file.
 - README.md, .gitignore, MIGRATION.md, BACKEND-PORT.md, package.json,
-  wrangler.toml, tsconfig.worker.json — the repo's top level.
-  wrangler.toml is the backend version, and its D1 database_id is
-  already filled in — the database is already created — and its
-  R2 bucket_name matches the bucket already created,
-  girl-scouts-troop-website.
+  wrangler.toml, tsconfig.worker.json, tsconfig.base.json, bunfig.toml,
+  bun.lock — the repo's top level. wrangler.toml is the backend
+  version, and its D1 database_id is already filled in — the database
+  is already created — and its R2 bucket_name matches the bucket
+  already created, girl-scouts-troop-website.
 - worker/worker.ts — the Worker entry point.
 - worker/space-sdk/ — the nine shim files. package.json in that
   folder is already named package.json — no renaming needed.
-- client/, server/, drizzle/ — empty folders on purpose: that is
-  where the site code itself nests when it is added (the code does
-  not come from this site's downloads; see MIGRATION.md).
+- client/, server/, drizzle/ — the site's real code, read from the
+  site itself when this package was downloaded: the whole front end
+  (client/src/, plus client/build.mjs, client/index.html, and
+  client/tsconfig.json), the backend (server/src/ — the actions,
+  the schema, the badge catalog, and the privileged source reader —
+  plus server/tsconfig.json and the one generated file under
+  server/.generated/, which belongs in the repo as-is), and every
+  database migration (drizzle/*.sql with drizzle/meta/_journal.json).
 - private-keep-out-of-the-repo/ — the two data files. They hold
   member records (never any login credentials) and must NEVER be
   uploaded to GitHub:
-  - d1-import.sql — loads into the D1 database with the wrangler
-    command in MIGRATION.md, after the migrations create the tables.
+  - d1-import.sql — loads into the D1 database with the one
+    wrangler command in MIGRATION.md; the file creates the tables
+    itself if they aren't there yet.
   - troop-data-export.json — the same records as one JSON document;
     the portable backup copy.
 

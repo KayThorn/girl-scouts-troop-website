@@ -9,7 +9,11 @@
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@space/privileged": ["./server/.generated/privileged.contract"]
+    }
   },
-  "include": ["worker/**/*.ts", "server/src/**/*.ts"]
+  "include": ["worker/**/*.ts", "server/src/**/*.ts"],
+  "exclude": ["server/src/privileged.ts"]
 }

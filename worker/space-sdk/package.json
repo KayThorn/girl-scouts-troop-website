@@ -1,0 +1,34 @@
+{
+  "dependencies": {
+    "zod": "4.4.3"
+  },
+  "description": "Standalone port shim: the small slice of the Muse Space SDK this site's code imports, reimplemented for the site's own Cloudflare Worker hosting. Lets server/src/actions.ts and the client run unchanged outside Muse hosting.",
+  "exports": {
+    ".": {
+      "import": "./index.js",
+      "types": "./index.d.ts"
+    },
+    "./build": {
+      "import": "./build.js",
+      "types": "./build.d.ts"
+    },
+    "./client": {
+      "import": "./client.js",
+      "types": "./client.d.ts"
+    },
+    "./fields": {
+      "import": "./fields.js",
+      "types": "./fields.d.ts"
+    }
+  },
+  "main": "./index.js",
+  "name": "@hatch/space-sdk",
+  "peerDependencies": {
+    "@tanstack/react-query": "5.100.10",
+    "react": "19.2.5"
+  },
+  "private": true,
+  "type": "module",
+  "types": "./index.d.ts",
+  "version": "1.0.0-port"
+}
