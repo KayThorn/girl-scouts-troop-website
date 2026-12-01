@@ -10572,43 +10572,6 @@ function AdminLoginRequests(props: { token: string }) {
 // Every scout's emergency contacts and pickup list, for the admin — the
 // lists she reaches for at events, with the pickup photos for verifying
 // who's allowed to take each scout home.
-function AdminSafety(props: { token: string; data: AdminData }) {
-  return (
-    <Section title="Emergency contacts, pickup lists & not-allowed lists">
-      <p className="py-1 text-sm text-[var(--dim)]">
-        What each family has on file — including anyone a family has said is not allowed
-        around their scout, so it can be honored at pickup and events. Families keep these up
-        to date in their Settings; you can also add or fix entries here.
-      </p>
-      {props.data.scouts.map((scout) => (
-        <div key={scout.id} className="mt-4 border-t border-[var(--border)] pt-3">
-          <p className="text-base font-medium">
-            {scout.name}
-            <span className={`ml-2 rounded-full px-2.5 py-0.5 text-xs font-medium ${levelStyle(scout.level)}`}>
-              {scout.level}
-            </span>
-          </p>
-          <div className="mt-2">
-            <ScoutContactsEditor
-              token={props.token}
-              pin=""
-              scoutId={scout.id}
-              scoutName={scout.name}
-              adminView
-            />
-          </div>
-        </div>
-      ))}
-    </Section>
-  );
-}
-
-// Migration hub (Admin → Migration): the move to Kayla's GitHub repo and
-// Cloudflare Worker — both named "girl-scouts-troop-website" and already
-// connected — starts here. The site is served from the Worker's
-// workers.dev address. The repo holds code only; the troop's data moves
-// through the export below, and login credentials never move at all
-// (members get fresh logins on the new host).
 function migrationInstructionsText(m: {
   githubRepo: string;
   cloudflareProject: string;
@@ -11854,10 +11817,8 @@ function AdminTab(props: { token: string; allowedSections?: AdminSectionKey[] })
           <AdminFamilies token={props.token} data={data} />
           <AdminAdults token={props.token} data={data} />
           <AdminCredentials token={props.token} />
-          <AdminScouts token={props.token} data={data} />
-          <AdminLinks token={props.token} data={data} />
+          <AdminScoutSettings token={props.token} data={data} />
           <AdminLoginRequests token={props.token} />
-          <AdminSafety token={props.token} data={data} />
           <AdminBirthdays token={props.token} data={data} />
           <AdminVisibility token={props.token} data={data} />
         </>
@@ -12403,60 +12364,6 @@ function AdminSettings(props: { token: string; data: AdminData }) {
   );
 }
 
-function AdminLinks(props: { token: string; data: AdminData }) {
-  const queryClient = useQueryClient();
-  const setLink = useMutation({
-    mutationFn: async (args: { adultId: number; scoutId: number; linked: boolean }) =>
-      await api.adminSetLink({ token: props.token, ...args }),
-    onSuccess: () => queryClient.invalidateQueries(),
-  });
-  const { data } = props;
-  return (
-    <Section title="Family links — who sees whose tasks">
-      <p className="py-1 text-sm text-[var(--dim)]">
-        An adult sees their linked scout's tasks and fees when they log in. Check a box to link.
-      </p>
-      <ul className="divide-y divide-[var(--border)]">
-        {data.scouts.map((scout) => (
-          <li key={scout.id} className="py-3">
-            <p className="text-base font-medium">
-              {scout.name} <span className="text-sm font-normal text-[var(--dim)]">({scout.level})</span>
-            </p>
-            <div className="mt-1.5 flex flex-wrap gap-2">
-              {data.adults.map((adult) => {
-                const linked = data.links.some(
-                  (l) => l.adultId === adult.id && l.scoutId === scout.id,
-                );
-                return (
-                  <label
-                    key={adult.id}
-                    className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
-                      linked
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                        : "border-[var(--border)]"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={linked}
-                      onChange={(e) =>
-                        setLink.mutate({ adultId: adult.id, scoutId: scout.id, linked: e.target.checked })
-                      }
-                      aria-label={`Link ${adult.name} to ${scout.name}`}
-                      className="h-4 w-4 accent-[#4a6b57]"
-                    />
-                    {adult.name}
-                  </label>
-                );
-              })}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
-
 function AdminFees(props: { token: string; data: AdminData }) {
   const queryClient = useQueryClient();
   const [label, setLabel] = useState("");
@@ -12686,6 +12593,257 @@ function AdminFees(props: { token: string; data: AdminData }) {
 }
 
 
+
+function AdminScoutSettings(props: { token: string; data: AdminData }) {
+  const queryClient = useQueryClient();
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newLevel, setNewLevel] = useState("Daisy");
+  const [newShirt, setNewShirt] = useState("");
+  const [newBottoms, setNewBottoms] = useState("");
+  const [newShoe, setNewShoe] = useState("");
+  const [error, setError] = useState("");
+  const upsert = useMutation({
+    mutationFn: async (args: {
+      scoutId: number | null;
+      name: string;
+      level: (typeof LEVELS)[number];
+      shirtSize: string;
+      bottomsSize: string;
+      shoeSize: string;
+    }) => await api.adminUpsertScout({ token: props.token, ...args }),
+    onSuccess: () => {
+      setNewName("");
+      setNewShirt("");
+      setNewBottoms("");
+      setNewShoe("");
+      setError("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not save that scout."),
+  });
+  const setLink = useMutation({
+    mutationFn: async (args: { adultId: number; scoutId: number; linked: boolean }) =>
+      await api.adminSetLink({ token: props.token, ...args }),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const inputCls =
+    "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
+  const scout =
+    props.data.scouts.find((sc) => sc.id === selectedId) ?? props.data.scouts[0];
+  return (
+    <Section title="Scout settings — everything in one place">
+      <p className="py-1 text-sm text-[var(--dim)]">
+        Each scout's settings live together here — level and sizes, family links,
+        emergency contacts and pickup lists, and birthday — instead of being spread
+        across separate sections with the scouts repeated in each. Pick a scout:
+      </p>
+      <div className="mt-1 flex flex-wrap gap-1.5">
+        {props.data.scouts.map((sc) => (
+          <button
+            key={sc.id}
+            type="button"
+            onClick={() => setSelectedId(sc.id)}
+            className={`rounded-full border px-3 py-1.5 text-sm ${
+              scout && sc.id === scout.id
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium"
+                : "border-[var(--border)]"
+            }`}
+          >
+            {sc.name} ({sc.level})
+          </button>
+        ))}
+      </div>
+      {scout ? (
+        <div key={scout.id} className="mt-3 border-t border-[var(--border)] pt-3">
+          <p className="text-base font-medium">
+            {scout.name}
+            <span
+              className={`ml-2 rounded-full px-2.5 py-0.5 text-xs font-medium ${levelStyle(scout.level)}`}
+            >
+              {scout.level}
+            </span>
+          </p>
+          <p className="mt-3 text-sm font-medium">Level & sizes</p>
+          <ul className="divide-y divide-[var(--border)]">
+            <ScoutRow
+              scout={scout}
+              onSave={(name, level, shirtSize, bottomsSize, shoeSize) =>
+                upsert.mutate({ scoutId: scout.id, name, level, shirtSize, bottomsSize, shoeSize })
+              }
+            />
+          </ul>
+          <p className="mt-3 text-sm font-medium">
+            Family links — an adult linked here sees {scout.name}'s tasks and fees
+          </p>
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            {props.data.adults.map((adult) => {
+              const linked = props.data.links.some(
+                (l) => l.adultId === adult.id && l.scoutId === scout.id,
+              );
+              return (
+                <label
+                  key={adult.id}
+                  className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
+                    linked
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                      : "border-[var(--border)]"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={linked}
+                    onChange={(e) =>
+                      setLink.mutate({ adultId: adult.id, scoutId: scout.id, linked: e.target.checked })
+                    }
+                    aria-label={`Link ${adult.name} to ${scout.name}`}
+                    className="h-4 w-4 accent-[#4a6b57]"
+                  />
+                  {adult.name}
+                </label>
+              );
+            })}
+          </div>
+          <p className="mt-4 text-sm font-medium">
+            Emergency contacts, pickup list & not-allowed list
+          </p>
+          <p className="mt-0.5 text-sm text-[var(--dim)]">
+            What {scout.name}'s family has on file. Families keep these up to date in
+            their Settings; you can also add or fix entries here.
+          </p>
+          <div className="mt-2">
+            <ScoutContactsEditor
+              token={props.token}
+              pin=""
+              scoutId={scout.id}
+              scoutName={scout.name}
+              adminView
+            />
+          </div>
+          <p className="mt-4 text-sm font-medium">Birthday</p>
+          <ul className="divide-y divide-[var(--border)]">
+            <BirthdayRow
+              token={props.token}
+              person={{
+                personType: "scout",
+                personId: scout.id,
+                name: scout.name,
+                detail: `Scout · ${scout.level}`,
+                birthday: scout.birthday,
+                showBirthday: scout.showBirthday,
+              }}
+            />
+          </ul>
+        </div>
+      ) : null}
+      <form
+        className="mt-4 border-t border-[var(--border)] pt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!newName.trim()) {
+            setError("Give the new scout a name first.");
+            return;
+          }
+          upsert.mutate({
+            scoutId: null,
+            name: newName.trim(),
+            level: newLevel as (typeof LEVELS)[number],
+            shirtSize: newShirt,
+            bottomsSize: newBottoms.trim(),
+            shoeSize: newShoe.trim(),
+          });
+        }}
+      >
+        <h3 className="text-base font-medium">Add a scout</h3>
+        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label htmlFor="new-scout-name" className="block text-sm font-medium">
+              Name
+            </label>
+            <input
+              id="new-scout-name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              {...FIELDS.adminUpsertScout.name}
+              className={`${inputCls} mt-1`}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-scout-level" className="block text-sm font-medium">
+              Level
+            </label>
+            <select
+              id="new-scout-level"
+              value={newLevel}
+              onChange={(e) => setNewLevel(e.target.value)}
+              className={`${inputCls} mt-1`}
+            >
+              {LEVELS.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="new-scout-shirt" className="block text-sm font-medium">
+              Shirt size
+            </label>
+            <select
+              id="new-scout-shirt"
+              value={newShirt}
+              onChange={(e) => setNewShirt(e.target.value)}
+              className={`${inputCls} mt-1`}
+            >
+              {SHIRT_SIZES.map((sz) => (
+                <option key={sz} value={sz}>
+                  {sz === "" ? "—" : sz}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="new-scout-bottoms" className="block text-sm font-medium">
+              Bottoms size (optional)
+            </label>
+            <input
+              id="new-scout-bottoms"
+              value={newBottoms}
+              onChange={(e) => setNewBottoms(e.target.value)}
+              {...FIELDS.adminUpsertScout.bottomsSize}
+              className={`${inputCls} mt-1`}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-scout-shoe" className="block text-sm font-medium">
+              Shoe size (optional)
+            </label>
+            <input
+              id="new-scout-shoe"
+              value={newShoe}
+              onChange={(e) => setNewShoe(e.target.value)}
+              {...FIELDS.adminUpsertScout.shoeSize}
+              className={`${inputCls} mt-1`}
+            />
+          </div>
+        </div>
+        {error ? (
+          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+            {error}
+          </p>
+        ) : null}
+        <button
+          type="submit"
+          disabled={upsert.isPending}
+          className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white disabled:opacity-60"
+        >
+          Add scout
+        </button>
+      </form>
+    </Section>
+  );
+}
+
 function AdminFamilies(props: { token: string; data: AdminData }) {
   const [anchor, setAnchor] = useState<{ kind: "adult" | "scout"; id: number } | null>(null);
   const adults = props.data.adults;
@@ -12743,8 +12901,8 @@ function AdminFamilies(props: { token: string; data: AdminData }) {
           <h3 className="mt-2 text-base font-medium">Family of {anchorName}</h3>
           {familyAdults.length + familyScouts.length <= 1 ? (
             <p className="mt-1 text-sm text-[var(--dim)]">
-              No family links for {anchorName} yet — connect them in the adult ↔ scout
-              links section below and their family will show here.
+              No family links for {anchorName} yet — connect them in Scout settings
+              below and their family will show here.
             </p>
           ) : null}
           {familyAdults.length > 0 ? (
@@ -13659,156 +13817,6 @@ function AdminPermissionSlips(props: { token: string; data: AdminData }) {
   );
 }
 
-function AdminScouts(props: { token: string; data: AdminData }) {
-  const queryClient = useQueryClient();
-  const [newName, setNewName] = useState("");
-  const [newLevel, setNewLevel] = useState("Daisy");
-  const [newShirt, setNewShirt] = useState("");
-  const [error, setError] = useState("");
-  const [newBottoms, setNewBottoms] = useState("");
-  const [newShoe, setNewShoe] = useState("");
-  const upsert = useMutation({
-    mutationFn: async (args: {
-      scoutId: number | null;
-      name: string;
-      level: (typeof LEVELS)[number];
-      shirtSize: string;
-      bottomsSize: string;
-      shoeSize: string;
-    }) => await api.adminUpsertScout({ token: props.token, ...args }),
-    onSuccess: () => {
-      setNewName("");
-      setNewShirt("");
-      setNewBottoms("");
-      setNewShoe("");
-      setError("");
-      queryClient.invalidateQueries();
-    },
-    onError: (e) => setError(e instanceof Error ? e.message : "Could not save that scout."),
-  });
-  const inputCls =
-    "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2";
-  return (
-    <Section title="Scouts — levels & sizes">
-      <ul className="divide-y divide-[var(--border)]">
-        {props.data.scouts.map((s) => (
-          <ScoutRow
-            key={s.id}
-            scout={s}
-            onSave={(name, level, shirtSize, bottomsSize, shoeSize) =>
-              upsert.mutate({ scoutId: s.id, name, level, shirtSize, bottomsSize, shoeSize })
-            }
-          />
-        ))}
-      </ul>
-      <form
-        className="mt-3 border-t border-[var(--border)] pt-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!newName.trim()) {
-            setError("Give the new scout a name first.");
-            return;
-          }
-          upsert.mutate({
-            scoutId: null,
-            name: newName.trim(),
-            level: newLevel as (typeof LEVELS)[number],
-            shirtSize: newShirt,
-            bottomsSize: newBottoms.trim(),
-            shoeSize: newShoe.trim(),
-          });
-        }}
-      >
-        <h3 className="text-base font-medium">Add a scout</h3>
-        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label htmlFor="new-scout-name" className="block text-sm font-medium">
-              Name
-            </label>
-            <input
-              id="new-scout-name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              {...FIELDS.adminUpsertScout.name}
-              className={`${inputCls} mt-1`}
-            />
-          </div>
-          <div>
-            <label htmlFor="new-scout-level" className="block text-sm font-medium">
-              Level
-            </label>
-            <select
-              id="new-scout-level"
-              value={newLevel}
-              onChange={(e) => setNewLevel(e.target.value)}
-              className={`${inputCls} mt-1`}
-            >
-              {LEVELS.map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="new-scout-shirt" className="block text-sm font-medium">
-              Shirt size
-            </label>
-            <select
-              id="new-scout-shirt"
-              value={newShirt}
-              onChange={(e) => setNewShirt(e.target.value)}
-              className={`${inputCls} mt-1`}
-            >
-              {SHIRT_SIZES.map((sz) => (
-                <option key={sz} value={sz}>
-                  {sz === "" ? "—" : sz}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="new-scout-bottoms" className="block text-sm font-medium">
-              Bottoms size (optional)
-            </label>
-            <input
-              id="new-scout-bottoms"
-              value={newBottoms}
-              onChange={(e) => setNewBottoms(e.target.value)}
-              {...FIELDS.adminUpsertScout.bottomsSize}
-              className={`${inputCls} mt-1`}
-            />
-          </div>
-          <div>
-            <label htmlFor="new-scout-shoe" className="block text-sm font-medium">
-              Shoe size (optional)
-            </label>
-            <input
-              id="new-scout-shoe"
-              value={newShoe}
-              onChange={(e) => setNewShoe(e.target.value)}
-              {...FIELDS.adminUpsertScout.shoeSize}
-              className={`${inputCls} mt-1`}
-            />
-          </div>
-        </div>
-        {error ? (
-          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
-            {error}
-          </p>
-        ) : null}
-        <button
-          type="submit"
-          disabled={upsert.isPending}
-          className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white disabled:opacity-60"
-        >
-          Add scout
-        </button>
-      </form>
-    </Section>
-  );
-}
-
 function ScoutRow(props: {
   scout: AdminData["scouts"][number];
   onSave: (
@@ -13939,15 +13947,6 @@ function ScoutRow(props: {
 
 function AdminBirthdays(props: { token: string; data: AdminData }) {
   const people = [
-    ...props.data.scouts.map((s) => ({
-      key: `scout-${s.id}`,
-      personType: "scout" as const,
-      personId: s.id,
-      name: s.name,
-      detail: `Scout · ${s.level}`,
-      birthday: s.birthday,
-      showBirthday: s.showBirthday,
-    })),
     ...props.data.adults.map((a) => ({
       key: `adult-${a.id}`,
       personType: "adult" as const,
@@ -13962,12 +13961,13 @@ function AdminBirthdays(props: { token: string; data: AdminData }) {
     return d !== 0 ? d : x.name.localeCompare(y.name);
   });
   return (
-    <Section title="Birthday calendar — all birthdays (admin)">
+    <Section title="Birthday calendar — adults (admin)">
       <p className="py-1 text-sm text-[var(--dim)]">
-        As admin you see every birthday here, even ones a family keeps off the shared troop
-        calendar. Each family controls their own “show on troop calendar” choice from their
-        login; the badge shows their current choice. The year is optional — add it when you
-        know it. Blank means not recorded yet.
+        As admin you see every adult birthday here, even ones a family keeps off the shared
+        troop calendar. Each family controls their own “show on troop calendar” choice from
+        their login; the badge shows their current choice. The year is optional — add it
+        when you know it. Blank means not recorded yet. Scouts' birthdays are edited in
+        Scout settings above, one scout at a time.
       </p>
       <ul className="divide-y divide-[var(--border)]">
         {people.map((p) => (
